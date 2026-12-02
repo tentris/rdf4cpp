@@ -1955,6 +1955,36 @@ TEST_CASE("a reverse term that is needed by another term before its own definiti
     }
 }
 
+TEST_CASE("a long IRI in a reverse term of a context that has its own json parser") {
+    // a scoped context, a remote context and an imported context each have their own simdjson parser.
+    // the string buffer of this parser has space for only one copy of the strings in the context.
+    // a second read of a long value writes past the end of the buffer.
+    std::string const iri = "http://ex/" + std::string(200000, 'a');
+    std::string const reverse_term = R"({"r": {"@reverse": ")" + iri + R"("}})";
+    SUBCASE("@reverse in a scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@type in a reverse term of a scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": {"r": {"@type": ")" + iri + R"(", "@reverse": "http://ex/r"}}}}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@reverse in a remote context") {
+        std::map<std::string, std::string, std::less<>> const docs{{"http://ex/ctx.jsonld", R"({"@context": )" + reverse_term + "}"}};
+        auto const r = parse_with_remote_documents(R"({"@context": "http://ex/ctx.jsonld", "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", docs);
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@reverse in an imported context") {
+        std::map<std::string, std::string, std::less<>> const docs{{"http://ex/imp.jsonld", R"({"@context": )" + reverse_term + "}"}};
+        auto const r = parse_with_remote_documents(R"({"@context": {"@version": 1.1, "@import": "http://ex/imp.jsonld"}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", docs);
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+}
+
 TEST_CASE("a broken json atom is reported as broken json, not as a bare simdjson type error") {
     // simdjson on-demand only validates an atom (true, false, null) when it is read.
     // reading it with a type check gives INCORRECT_TYPE, which does not tell the user that the json is malformed.
