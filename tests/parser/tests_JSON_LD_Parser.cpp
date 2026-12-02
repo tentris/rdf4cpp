@@ -1961,6 +1961,40 @@ TEST_CASE("a term with a keyword-like @reverse that another term uses before its
                          "http://ex/doc");
 }
 
+TEST_CASE("a term with a keyword-like @id and other entries") {
+    // the term is ignored (14.2.2), so steps 19 to 27 do not check its other entries
+    SUBCASE("invalid @container") {
+        jsonld_test_positive(R"({"@context": {"t": {"@id": "@ignoreMe", "@container": "@bogus"}}, "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("unknown entry") {
+        jsonld_test_positive(R"({"@context": {"t": {"@id": "@ignoreMe", "@foo": 1}}, "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("protected term before it, map") {
+        jsonld_test_positive(R"({"@context": [{"@protected": true, "t": "http://ex/t"}, {"t": {"@id": "@ignoreMe"}}], "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("protected term before it, string") {
+        jsonld_test_positive(R"({"@context": [{"@protected": true, "t": "http://ex/t"}, {"t": "@ignoreMe"}], "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("another term uses it before its own definition") {
+        jsonld_test_positive(R"({"@context": {"@vocab": "http://ex/v#", "A": {"@id": "B"}, "B": {"@id": "@ignoreMe", "@container": "@bogus"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/v#B> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("broken json in another entry") {
+        jsonld_test_negative(R"({"@context": {"t": {"@id": "@ignoreMe", "x": [tru]}}, "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a compact IRI term whose prefix has a keyword-like value") {
     // B is ignored, so B:x has no prefix term and maps to the IRI B:x (15.3). the order of the terms has no effect.
     SUBCASE("@reverse, prefix after the term") {
