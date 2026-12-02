@@ -1961,6 +1961,35 @@ TEST_CASE("a term with a keyword-like @reverse that another term uses before its
                          "http://ex/doc");
 }
 
+TEST_CASE("a compact IRI term whose prefix has a keyword-like value") {
+    // B is ignored, so B:x has no prefix term and maps to the IRI B:x (15.3). the order of the terms has no effect.
+    SUBCASE("@reverse, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@reverse, prefix before the term") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}, "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@id, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@id": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("string, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": "@ignoreMe"}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("string, prefix before the term") {
+        jsonld_test_positive(R"({"@context": {"B": "@ignoreMe", "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
     // the definition of the reverse term has to be iterated to its end, the iterator is shared with the definition that needs it
     SUBCASE("in @reverse") {
