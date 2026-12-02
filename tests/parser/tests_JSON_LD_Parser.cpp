@@ -2313,3 +2313,64 @@ TEST_CASE("an rdf:JSON literal of a string keeps the escapes of the document") {
                              "http://ex/doc");
     }
 }
+
+TEST_CASE("a token that starts no json value is broken json in a value that the parser reads") {
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("as a property value") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": @, "http://ex/q": "v"})");
+    }
+    SUBCASE("in an array value") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": [@, "v"]})");
+    }
+    SUBCASE("in a @list") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": {"@list": [@]}})");
+    }
+}
+
+TEST_CASE("broken json in a scalar without an active property is broken json") {
+    // the expansion drops such a scalar, so simdjson on-demand does not read it
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("a broken atom in a top-level array") {
+        check(R"([tru, {"@id": "http://ex/s", "http://ex/p": "v"}])");
+    }
+    SUBCASE("a token that starts no json value in a top-level array") {
+        check(R"([{"@id": "http://ex/s", "http://ex/p": "v"}, @])");
+    }
+    SUBCASE("a token that starts no json value in a @graph array") {
+        check(R"({"@id": "http://ex/s", "@graph": [@]})");
+    }
+}
+
+TEST_CASE("a number token that is no json number is broken json") {
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("as a property value") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": 1.2.3})");
+    }
+    SUBCASE("with a leading zero") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": 01})");
+    }
+    SUBCASE("in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": 1.2.3})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": 1.2.3}})");
+    }
+}
