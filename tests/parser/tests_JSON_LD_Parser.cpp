@@ -1898,6 +1898,48 @@ TEST_CASE("an array in a nested @set") {
     }
 }
 
+TEST_CASE("an @context next to @set applies to the @set value") {
+    // step 13.4.12 of the expansion expands the @set value with the active context of step 9
+    SUBCASE("a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"q": "v"}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of node objects") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": [{"q": "v"}]}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with a term that the @context redefines") {
+        jsonld_test_positive(R"({"@context": {"q": "http://other/q"}, "@id": "http://ex/s", "http://ex/p": {"@context": {"q": "http://ex/v/q"}, "@set": {"q": "v"}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@language": "de"}, "@set": ["v", "w"]}})",
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n"
+                             "<http://ex/s> <http://ex/p> \"w\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with a nested node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"q": {"r": "v"}}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> _:b1 .\n"
+                             "_:b1 <http://ex/v/r> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with an index map") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"idx": {"@id": "http://ex/idx", "@container": "@index"}}, "@set": {"idx": {"a": {"http://ex/q": "v"}}}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/idx> _:b1 .\n"
+                             "_:b1 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that another term uses before its own definition") {
     SUBCASE("reverse term defined after the term that uses it") {
         jsonld_test_positive(R"({"@context": {"A": {"@id": "B"}, "B": {"@reverse": "http://ex/r"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}})",
