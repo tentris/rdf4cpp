@@ -1876,6 +1876,28 @@ TEST_CASE("a node object wrapped in @set") {
     }
 }
 
+TEST_CASE("an array in a nested @set") {
+    // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
+    SUBCASE("as the value of a property") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@set": {"@set": ["a", "b"]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> \"a\" .\n"
+                             "<http://ex/s> <http://ex/p> \"b\" .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@set": {"@set": [{"@id": "http://ex/o"}]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("at the top level") {
+        jsonld_test_positive(R"({"@set": {"@set": [{"@id": "http://ex/s", "http://ex/p": "v"}]}})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that another term uses before its own definition") {
     SUBCASE("reverse term defined after the term that uses it") {
         jsonld_test_positive(R"({"@context": {"A": {"@id": "B"}, "B": {"@reverse": "http://ex/r"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}})",
