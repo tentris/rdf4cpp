@@ -2299,3 +2299,17 @@ TEST_CASE("an unused scalar entry of a node object at the depth limit of simdjso
     CHECK(r.errors == "");
     CHECK(r.quads == "<http://ex/s> <http://ex/p> <http://ex/o> .\n<http://ex/o> <http://ex/q> \"v\" .\n");
 }
+
+TEST_CASE("an rdf:JSON literal of a string keeps the escapes of the document") {
+    // the lexical form of an rdf:JSON literal is json, so the quote, the backslash and the newline in the string stay escaped
+    SUBCASE("the value of a @json term") {
+        jsonld_test_positive(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": "a\"b\\c\nd"})",
+                             R"(<http://ex/s> <http://ex/j> "\"a\\\"b\\\\c\\nd\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .)" "\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a value object with @type @json") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/j": {"@value": "a\"b", "@type": "@json"}})",
+                             R"(<http://ex/s> <http://ex/j> "\"a\\\"b\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .)" "\n",
+                             "http://ex/doc");
+    }
+}
