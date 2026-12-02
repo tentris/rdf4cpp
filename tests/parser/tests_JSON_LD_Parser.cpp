@@ -2374,3 +2374,26 @@ TEST_CASE("a number token that is no json number is broken json") {
         check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": 1.2.3}})");
     }
 }
+
+TEST_CASE("broken json in @language or @direction next to @type in a term definition is broken json") {
+    // with @type, the steps 22 and 23 of the term definition do not read @language and @direction
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("a token that starts no json value in @language") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@language": @}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+    SUBCASE("a token that starts no json value in @direction") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@direction": @}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+    SUBCASE("a broken atom in @language") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@language": tru}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+    SUBCASE("a broken escape in @direction") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@direction": "e\qn"}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+}
