@@ -108,12 +108,15 @@ namespace rdf4cpp::util {
 
             return convert(*this, this_conv) <=> convert(other, other_conv);
         }
+        [[nodiscard]] bool operator==(const PrecisionVariant& b) const noexcept {
+            return (*this <=> b) == std::partial_ordering::equivalent;
+        }
 
         [[nodiscard]] size_t hash() const noexcept {
             auto idx = this->index();
             auto contained = dice::template_library::visit([&]<typename T>(const T& v) {
                 return std::hash(v);
-            });
+            }, *this);
             return boost::hash_combine((idx, contained));
         }
 
@@ -122,9 +125,12 @@ namespace rdf4cpp::util {
             auto idx = this->index();
             return dice::template_library::visit([&]<typename T>(const T& v) {
                 return dice::hash::dice_hash_templates<Policy>::dice_hash(std::tie(idx, v));
-            });
+            }, *this);
         }
     };
+
+    template<typename T>
+    concept IsPrecisionVariant = std::same_as<T, PrecisionVariant<typename T::small_type, typename T::big_type>>;
 }
 
 #ifndef DOXYGEN_PARSER

@@ -32,29 +32,29 @@ TEST_CASE("Datatype Decimal") {
     std::string rdf_dbl_1_0{"1.0"};
     std::string rdf_dbl_0_0{"0.0"};
 
-    type value = type(1.00);
+    type value = type(type::small_type{1.00});
     auto lit1 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit1.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit1.lexical_form() == rdf_dbl_1_0);
 
-    value = type(64582165456988.6235896);
+    value = type(type::small_type{64582165456988.6235896});
     auto lit2 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit2.value<datatypes::xsd::Decimal>() == value);
 
-    value = type(-64524654389.12345678);
+    value = type(type::small_type{-64524654389.12345678});
     auto lit3 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit3.value<datatypes::xsd::Decimal>() == value);
 
-    value = type(1.0);
-    auto lit4 = Literal::make_typed(to_string(value), type_iri);
+    value = type(type::small_type{1.0});
+    auto lit4 = Literal::make_typed(to_string(dice::template_library::get<0>(value)), type_iri);
     CHECK(lit4.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit4.lexical_form() == rdf_dbl_1_0);
 
-    value = type{"64582165456988.235046"};
+    value = type{type::small_type{"64582165456988.235046"}};
     auto lit5 = Literal::make_typed("64582165456988.235046", type_iri);
     CHECK(lit5.value<datatypes::xsd::Decimal>() == value);
 
-    value = type{1};
+    value = type{type::small_type{1}};
     auto lit6 = Literal::make_typed("1.", type_iri);
     CHECK(lit6.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit6.lexical_form() == rdf_dbl_1_0);
@@ -67,26 +67,26 @@ TEST_CASE("Datatype Decimal") {
     CHECK(lit8.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit8.lexical_form() == rdf_dbl_1_0);
 
-    value = type{"3.111"};
+    value = type{type::small_type{"3.111"}};
     auto lit10 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit10.value<datatypes::xsd::Decimal>() == value);
 
-    value = type{0};
+    value = type{type::small_type{0}};
     auto lit11 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit11.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit11.lexical_form() == rdf_dbl_0_0);
 
-    value = type{1.0};
+    value = type{type::small_type{1.0}};
     auto lit12 = Literal::make_typed("+1.0000", type_iri);
     CHECK(lit12.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit12.lexical_form() == rdf_dbl_1_0);
 
-    value = type{"0.000000005"};
+    value = type{type::small_type{"0.000000005"}};
     auto lit13 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit13.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit13.lexical_form() == "0.000000005");
 
-    value = type{6000000000.0};
+    value = type{type::small_type{6000000000.0}};
     auto lit14 = Literal::make_typed_from_value<datatypes::xsd::Decimal>(value);
     CHECK(lit14.value<datatypes::xsd::Decimal>() == value);
     CHECK(lit14.lexical_form() == "6000000000.0");
@@ -131,10 +131,10 @@ TEST_CASE("precision") {
     using datatypes::xsd::Decimal;
     using cpp_type = Decimal::cpp_type;
 
-    static_assert(std::numeric_limits<cpp_type>::digits10 >= 18);
+    static_assert(std::numeric_limits<cpp_type::small_type>::digits10 >= 18);
 
-    cpp_type const i = pow(cpp_type{10}, 18) - cpp_type{1};
-    cpp_type const x = i * (cpp_type{1} / pow(cpp_type{10}, 18));
+    cpp_type::small_type const i = pow(cpp_type::small_type{10}, 18) - cpp_type::small_type{1};
+    cpp_type::small_type const x = i * (cpp_type::small_type{1} / pow(cpp_type::small_type{10}, 18));
 
     Literal const lit = Literal::make_typed_from_value<datatypes::xsd::Decimal>(x);
     CHECK(lit.lexical_form() == "0.999999999999999999");
@@ -145,7 +145,7 @@ TEST_CASE("Datatype Decimal buffer overread UB") {
     std::string_view const sv{s.data(), 5};
 
     auto const lit = Literal::make_typed(sv, IRI{datatypes::xsd::Decimal::identifier});
-    CHECK(lit.value<datatypes::xsd::Decimal>() == datatypes::xsd::Decimal::cpp_type{"123.4"});
+    CHECK(lit.value<datatypes::xsd::Decimal>() == datatypes::xsd::Decimal::cpp_type{datatypes::xsd::Decimal::cpp_type::small_type{"123.4"}});
 }
 
 TEST_CASE("decimal inlining sanity check") {
@@ -154,31 +154,31 @@ TEST_CASE("decimal inlining sanity check") {
     SUBCASE("sanity check") {
         auto const l = Literal::make_typed<Decimal>("4.2");
         CHECK(l.is_inlined());
-        CHECK(static_cast<double>(l.value<Decimal>()) == 4.2);
+        CHECK(static_cast<double>(dice::template_library::get<0>(l.value<Decimal>())) == 4.2);
 
         auto const l2 = Literal::make_typed<Decimal>("-1.0");
         CHECK_EQ(l2.value<Decimal>(), -1);
 
         auto const l3 = Literal::make_typed<Decimal>("1.984612364642233");
         CHECK(!l3.is_inlined());
-        CHECK_EQ(l3.value<Decimal>(), Decimal::cpp_type{"1.984612364642233"});
+        CHECK_EQ(l3.value<Decimal>(), Decimal::cpp_type{Decimal::cpp_type::small_type{"1.984612364642233"}});
 
         auto const l4 = Literal::make_typed<Decimal>("-1.984612364642233");
         CHECK(!l4.is_inlined());
-        CHECK_EQ(l4.value<Decimal>(), Decimal::cpp_type{"-1.984612364642233"});
+        CHECK_EQ(l4.value<Decimal>(), Decimal::cpp_type{Decimal::cpp_type::small_type{"-1.984612364642233"}});
 
         auto const l5 = Literal::make_typed<Decimal>("1.8743");
         CHECK(l5.is_inlined());
-        CHECK_EQ(l5.value<Decimal>(), Decimal::cpp_type{"1.8743"});
+        CHECK_EQ(l5.value<Decimal>(), Decimal::cpp_type{Decimal::cpp_type::small_type{"1.8743"}});
 
         auto const l6 = Literal::make_typed<Decimal>("-1.9846");
         CHECK(l6.is_inlined());
-        CHECK_EQ(l6.value<Decimal>(), Decimal::cpp_type{"-1.9846"});
+        CHECK_EQ(l6.value<Decimal>(), Decimal::cpp_type{Decimal::cpp_type::small_type{"-1.9846"}});
     }
 
     SUBCASE("normalization") {
-        auto l = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type{40, 1});
-        auto l2 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type{4, 0});
+        auto l = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type{40, 1});
+        auto l2 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type{4, 0});
 
         CHECK(l.is_inlined());
         CHECK(l2.is_inlined());
@@ -195,37 +195,37 @@ TEST_CASE("decimal inlining sanity check") {
             CHECK_GT(very_big_value, std::numeric_limits<int64_t>::max());
 
             // way over the limit
-            auto const l = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type{very_big_value, 1U});
+            auto const l = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type{very_big_value, 1U});
             CHECK(!l.is_inlined());
-            CHECK(l.value<Decimal>() == Decimal::cpp_type{very_big_value, 1U});
+            CHECK(l.value<Decimal>() == Decimal::cpp_type{Decimal::cpp_type::small_type{very_big_value, 1U}});
 
-            auto const l2 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type{-very_big_value, 1U});
+            auto const l2 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type{-very_big_value, 1U});
             CHECK(!l2.is_inlined());
-            CHECK(l2.value<Decimal>() == Decimal::cpp_type{-very_big_value, 1U});
+            CHECK(l2.value<Decimal>() == Decimal::cpp_type{Decimal::cpp_type::small_type{-very_big_value, 1U}});
 
             // right above the inlining limit
-            auto const l3 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type(unscaled_limit, 0));
+            auto const l3 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type(unscaled_limit, 0));
             CHECK(!l3.is_inlined());
-            CHECK(l3.value<Decimal>() == Decimal::cpp_type(unscaled_limit, 0));
+            CHECK(l3.value<Decimal>() == Decimal::cpp_type(Decimal::cpp_type::small_type{unscaled_limit, 0}));
 
-            auto const l4 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type(-unscaled_limit - 1, 0));
+            auto const l4 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type(-unscaled_limit - 1, 0));
             CHECK(!l4.is_inlined());
-            CHECK(l4.value<Decimal>() == Decimal::cpp_type(-unscaled_limit - 1, 0));
+            CHECK(l4.value<Decimal>() == Decimal::cpp_type(Decimal::cpp_type::small_type{-unscaled_limit - 1, 0}));
 
             // right below the inlining limit
-            auto const l5 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type(unscaled_limit - 1, 0));
+            auto const l5 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type(unscaled_limit - 1, 0));
             CHECK(l5.is_inlined());
-            CHECK(l5.value<Decimal>() == Decimal::cpp_type(unscaled_limit - 1, 0));
+            CHECK(l5.value<Decimal>() == Decimal::cpp_type(Decimal::cpp_type::small_type{unscaled_limit - 1, 0}));
 
-            auto const l6 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type(-unscaled_limit, 0));
+            auto const l6 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type(-unscaled_limit, 0));
             CHECK(l6.is_inlined());
-            CHECK(l6.value<Decimal>() == Decimal::cpp_type(-unscaled_limit, 0));
+            CHECK(l6.value<Decimal>() == Decimal::cpp_type(Decimal::cpp_type::small_type{-unscaled_limit, 0}));
         }
 
         SUBCASE("exponent") {
-            auto const l = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type{rdf4cpp::Int128{5}, 1U << 10});
+            auto const l = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type{rdf4cpp::Int128{5}, 1U << 10});
             CHECK(!l.is_inlined());
-            CHECK(l.value<Decimal>() == Decimal::cpp_type(5, 1U << 10));
+            CHECK(l.value<Decimal>() == Decimal::cpp_type(Decimal::cpp_type::small_type{5, 1U << 10}));
         }
     }
 }

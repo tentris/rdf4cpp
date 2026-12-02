@@ -24,12 +24,12 @@ TEST_SUITE("numeric op results") {
         SUBCASE("decimal") {
             // https://www.w3.org/TR/xpath-functions/#op.numeric
 
-            Decimal::cpp_type const zero{0};
-            Decimal::cpp_type const one{1};
-            Decimal::cpp_type const three{3};
-            Decimal::cpp_type const min{std::numeric_limits<Decimal::cpp_type>::min()};
-            Decimal::cpp_type const max{std::numeric_limits<Decimal::cpp_type>::max()};
-            Decimal::cpp_type const big_number{"100000000000"};
+            Decimal::cpp_type const zero{Decimal::cpp_type::small_type{0}};
+            Decimal::cpp_type const one{Decimal::cpp_type::small_type{1}};
+            Decimal::cpp_type const three{Decimal::cpp_type::small_type{3}};
+            Decimal::cpp_type const min{std::numeric_limits<Decimal::cpp_type::big_type>::min()};
+            Decimal::cpp_type const max{std::numeric_limits<Decimal::cpp_type::big_type>::max()};
+            Decimal::cpp_type const big_number{Decimal::cpp_type::small_type{"100000000000"}};
 
             // "If the number of digits in the mathematical result exceeds the number of digits
             // that the implementation retains for that operation, the result is truncated or rounded in an ·implementation-defined· manner."
@@ -43,9 +43,9 @@ TEST_SUITE("numeric op results") {
             // "For xs:decimal operations, overflow behavior must raise a dynamic error [err:FOAR0002]."
             if (max != 0) {  // if max == 0 -> unlimited
                 CHECK(Decimal::add(max, max) == std::unexpected(DynamicError::OverOrUnderFlow));
-                CHECK(Decimal::sub(max, -max) == std::unexpected(DynamicError::OverOrUnderFlow));
+                CHECK(Decimal::sub(max, Decimal::neg(max).value()) == std::unexpected(DynamicError::OverOrUnderFlow));
                 CHECK(Decimal::mul(max, big_number) == std::unexpected(DynamicError::OverOrUnderFlow));
-                CHECK(Decimal::div(max, one / big_number) == std::unexpected(DynamicError::OverOrUnderFlow));
+                CHECK(Decimal::div(max, Decimal::div(one, big_number).value()) == std::unexpected(DynamicError::OverOrUnderFlow));
             }
 
             // "On underflow, 0.0 must be returned."
