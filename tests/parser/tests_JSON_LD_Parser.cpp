@@ -2140,3 +2140,17 @@ TEST_CASE("a node object with an @id that expands to nothing and a graph contain
         jsonld_test_positive(doc(R"(["@graph", "@id"])", "http://ex/i"), "", "http://ex/doc");
     }
 }
+
+TEST_CASE("a property key with a json escape") {
+    // the raw key of "http:\/\/ex\/p" keeps the escapes of the document, and simdjson finds a field by its raw key
+    SUBCASE("in a node object with an @id that expands to nothing") {
+        jsonld_test_positive(R"([{"@id": "@x", "http:\/\/ex\/p": "v"}, {"@id": "http://ex/s", "http://ex/q": "w"}])",
+                             "<http://ex/s> <http://ex/q> \"w\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http:\/\/ex\/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
