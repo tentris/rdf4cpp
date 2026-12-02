@@ -3,6 +3,7 @@
 
 #include <boost/container_hash/hash.hpp>
 #include <rdf4cpp/Int128.hpp>
+#include <rdf4cpp/Int128Ext.hpp>
 #include <rdf4cpp/datatypes/registry/util/CharConvExt.hpp>
 #include <rdf4cpp/util/boost_int.hpp>
 
@@ -81,7 +82,7 @@ namespace rdf4cpp::util {
                return v == T{z};
            }, *this);
         }
-        auto operator<=>(const PrecisionVariant & other) const {
+        auto operator<=>(const PrecisionVariant & other) const noexcept {
             namespace dtl = dice::template_library;
 
             if (dtl::holds_alternative<Small>(*this) && dtl::holds_alternative<Small>(other)) {
@@ -112,6 +113,19 @@ namespace rdf4cpp::util {
             return (*this <=> b) == std::partial_ordering::equivalent;
         }
 
+        friend auto operator <=>(const Small &a, const PrecisionVariant& b) noexcept {
+            return PrecisionVariant{a} <=> b;
+        }
+        friend auto operator <=>(const PrecisionVariant &a, const Small& b) noexcept {
+            return a <=> PrecisionVariant{b};
+        }
+        friend bool operator==(const Small &a, const PrecisionVariant& b) noexcept {
+            return (a <=> b) == std::partial_ordering::equivalent;
+        }
+        friend bool operator==(const PrecisionVariant &a, const Small& b) noexcept {
+            return (a <=> b) == std::partial_ordering::equivalent;
+        }
+
         [[nodiscard]] size_t hash() const noexcept {
             auto idx = this->index();
             auto contained = dice::template_library::visit([&]<typename T>(const T& v) {
@@ -128,6 +142,19 @@ namespace rdf4cpp::util {
             }, *this);
         }
     };
+
+    template<typename Small, typename Big>
+    std::ostream &operator<<(std::ostream &os, const PrecisionVariant<Small, Big> &value) {
+        dice::template_library::visit([&]<typename T>(T const &v) {
+            if constexpr (std::same_as<T, Int128>) {
+                os << rdf4cpp::to_string(v);
+            }
+            else {
+                os << v;
+            }
+        }, value);
+        return os;
+    }
 
     template<typename T>
     concept IsPrecisionVariant = std::same_as<T, PrecisionVariant<typename T::small_type, typename T::big_type>>;

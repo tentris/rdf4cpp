@@ -117,16 +117,38 @@ F from_chars(std::string_view s) {
 
 template<rdf4cpp::util::detail::BoostNumber F, ConstexprString datatype>
 F from_chars(std::string_view s) {
-    if (s.starts_with('+')) {
+    // boost::multiprecision (cpp_int) string parsing:
+    //  - accepts "" and "-" as 0
+    //  - accepts a leading '-', but not '+'
+    //  - interprets a leading '0' as octal / "0x" as hex prefix
+    //  - rejects any other non-digit character
+    // => handle the sign ourselves, strip leading zeros and make sure boost only ever sees a string starting with [1-9].
+    bool negative = false;
+    if (!s.empty() && (s.front() == '+' || s.front() == '-')) {
+        negative = s.front() == '-';
         s.remove_prefix(1);
     }
 
-    if (auto const pos = s.find_first_not_of('0'); pos != std::string::npos) {
-        s.remove_prefix(pos);
+    auto const pos = s.find_first_not_of('0');
+    if (pos == std::string_view::npos) {
+        if (s.empty()) [[unlikely]] {
+            throw InvalidNode{std::format("{} parsing error: expected at least one digit", datatype)};
+        }
+        return F{0}; // only zeros
+    }
+    s.remove_prefix(pos);
+
+    if (s.front() < '1' || s.front() > '9') [[unlikely]] {
+        // e.g. "+-5", "0x5", "0-5"
+        throw InvalidNode{std::format("{} parsing error: found {}, invalid for datatype", datatype, s.front())};
     }
 
     try {
-        return F{s};
+        F ret{s};
+        if (negative) {
+            ret.backend().negate();
+        }
+        return ret;
     } catch (std::runtime_error const &e) {
         throw InvalidNode{std::format("{} parsing error: {}", datatype, e.what())};
     }

@@ -15,27 +15,27 @@ TEST_CASE("Datatype NonNegativeInteger") {
     auto type_iri = IRI(datatypes::xsd::NonNegativeInteger::identifier);
     CHECK(type_iri.identifier() == correct_type_iri_cstr);
 
-    int64_t value = 1;
+    Int128 value = 1;
     auto lit1 = Literal::make_typed_from_value<datatypes::xsd::NonNegativeInteger>(value);
     CHECK(lit1.value<datatypes::xsd::NonNegativeInteger>() == value);
-    CHECK(lit1.lexical_form() == std::to_string(value));
+    CHECK(lit1.lexical_form() == to_string(value));
 
     value = 18446744073709;
     auto lit2 = Literal::make_typed_from_value<datatypes::xsd::NonNegativeInteger>(value);
     CHECK(lit2.value<datatypes::xsd::NonNegativeInteger>() == value);
-    CHECK(lit2.lexical_form() == std::to_string(value));
+    CHECK(lit2.lexical_form() == to_string(value));
 
     value = 0;
     auto lit3 = Literal::make_typed_from_value<datatypes::xsd::NonNegativeInteger>(value);
     CHECK(lit3.value<datatypes::xsd::NonNegativeInteger>() == value);
-    CHECK(lit3.lexical_form() == std::to_string(value));
+    CHECK(lit3.lexical_form() == to_string(value));
 
     value = 1;
-    auto lit4 = Literal::make_typed(std::to_string(value), type_iri);
+    auto lit4 = Literal::make_typed(to_string(value), type_iri);
     CHECK(lit4.value<datatypes::xsd::NonNegativeInteger>() == value);
 
     value = 18446744073709;
-    auto lit5 = Literal::make_typed(std::to_string(value), type_iri);
+    auto lit5 = Literal::make_typed(to_string(value), type_iri);
     CHECK(lit5.value<datatypes::xsd::NonNegativeInteger>() == value);
 
     CHECK(lit1 != lit2);
@@ -68,5 +68,5 @@ TEST_CASE("xsd:nonNegativeInteger inlining") {
 
     auto large_lit = Literal::make_typed_from_value<NonNegativeInteger>((1ul << 42) - 1);
     CHECK(large_lit.backend_handle().is_inlined());
-    CHECK(large_lit.value<NonNegativeInteger>() == ((1ul << 42) - 1));
+    CHECK(large_lit.value<NonNegativeInteger>() == static_cast<Int128>((1ul << 42) - 1));
 }

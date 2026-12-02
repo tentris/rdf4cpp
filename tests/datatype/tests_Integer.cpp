@@ -28,28 +28,28 @@ TEST_CASE("Datatype Integer") {
     auto type_iri = IRI(datatypes::xsd::Integer::identifier);
     CHECK(type_iri.identifier() == correct_type_iri_cstr);
 
-    int64_t value = 1.00;
+    Int128 value = 1;
     auto lit1 = Literal::make_typed_from_value<datatypes::xsd::Integer>(value);
     CHECK(lit1.value<datatypes::xsd::Integer>() == value);
-    CHECK(lit1.lexical_form() == std::to_string(value));
+    CHECK(lit1.lexical_form() == to_string(value));
 
     value = -2147483648;
     auto lit2 = Literal::make_typed_from_value<datatypes::xsd::Integer>(value);
     CHECK(lit2.value<datatypes::xsd::Integer>() == value);
-    CHECK(lit2.lexical_form() == std::to_string(value));
+    CHECK(lit2.lexical_form() == to_string(value));
 
     value = 2147483647;
     auto lit3 = Literal::make_typed_from_value<datatypes::xsd::Integer>(value);
     CHECK(lit3.value<datatypes::xsd::Integer>() == value);
-    CHECK(lit3.lexical_form() == std::to_string(value));
+    CHECK(lit3.lexical_form() == to_string(value));
 
     //Testing Literal Constructor
     value = 1;
-    auto lit4 = Literal::make_typed(std::to_string(value), type_iri);
+    auto lit4 = Literal::make_typed(to_string(value), type_iri);
     CHECK(lit4.value<datatypes::xsd::Integer>() == value);
 
     value = 2147483647;
-    auto lit5 = Literal::make_typed(std::to_string(value), type_iri);
+    auto lit5 = Literal::make_typed(to_string(value), type_iri);
     CHECK(lit5.value<datatypes::xsd::Integer>() == value);
 
     auto lit6 = Literal::make_typed("+1", type_iri);
@@ -58,12 +58,12 @@ TEST_CASE("Datatype Integer") {
     value = std::numeric_limits<int64_t>::max();
     auto lit7 = Literal::make_typed_from_value<datatypes::xsd::Integer>(value);
     CHECK(lit7.value<datatypes::xsd::Integer>() == value);
-    CHECK(lit7.lexical_form() == std::to_string(value));
+    CHECK(lit7.lexical_form() == to_string(value));
 
     value = std::numeric_limits<int64_t>::min();
     auto lit8 = Literal::make_typed_from_value<datatypes::xsd::Integer>(value);
     CHECK(lit8.value<datatypes::xsd::Integer>() == value);
-    CHECK(lit8.lexical_form() == std::to_string(value));
+    CHECK(lit8.lexical_form() == to_string(value));
 
     CHECK(lit1 != lit2);
     CHECK(lit2 != lit3);
@@ -80,6 +80,48 @@ TEST_CASE("Datatype Integer") {
     for (auto const s : {"", "-", "+", "+-5", "-+5"}) {
         CHECK_THROWS_AS(no_discard_dummy = Literal::make_typed(s, type_iri), InvalidNode);
     }
+}
+
+TEST_CASE("Datatype Integer big parsing") {
+    // values that do not fit into Int128 => parsed by boost::multiprecision
+    using V = datatypes::xsd::Integer::cpp_type;
+    using Big = V::big_type;
+    IRI const type_iri{datatypes::xsd::Integer::identifier};
+    std::string const digits = "123456789012345678901234567890123456789012345";
+    V const big{Big{digits}};
+    V const neg_big{Big{"-" + digits}};
+
+    auto value_of = [&](std::string_view s) {
+        return Literal::make_typed(s, type_iri).value<datatypes::xsd::Integer>();
+    };
+
+    CHECK(value_of(digits) == big);
+    CHECK(value_of("+" + digits) == big);
+    CHECK(value_of("-" + digits) == neg_big);
+    // leading zeros must not be interpreted as octal prefix
+    CHECK(value_of("000" + digits) == big);
+    CHECK(value_of("+000" + digits) == big);
+    CHECK(value_of("-000" + digits) == neg_big);
+    CHECK(value_of("-0" + digits + "9") == V{Big{"-" + digits + "9"}});
+
+    Literal no_discard_dummy;
+    for (auto const &prefix : {"+-", "-+", "--", "++", "0x", "-0x", "+0x", "0X", " ", "-0-", "0+", "00-"}) {
+        INFO(std::string{prefix});
+        CHECK_THROWS_AS(no_discard_dummy = Literal::make_typed(prefix + digits, type_iri), InvalidNode);
+    }
+    for (auto const &suffix : {"a", "-", "+", " ", ".0", "e5"}) {
+        INFO(std::string{suffix});
+        CHECK_THROWS_AS(no_discard_dummy = Literal::make_typed(digits + suffix, type_iri), InvalidNode);
+    }
+}
+
+TEST_CASE("Datatype Integer zero parsing") {
+    IRI const type_iri{datatypes::xsd::Integer::identifier};
+    for (auto const s : {"0", "-0", "+0", "000", "-000", "+000"}) {
+        CHECK(Literal::make_typed(s, type_iri).value<datatypes::xsd::Integer>() == 0);
+    }
+    CHECK(Literal::make_typed("-012", type_iri).value<datatypes::xsd::Integer>() == -12);
+    CHECK(Literal::make_typed("-09", type_iri).value<datatypes::xsd::Integer>() == -9);
 }
 
 TEST_CASE("Datatype Integer overread UB") {
@@ -110,5 +152,5 @@ TEST_CASE("integer inlining") {
 }
 
 TEST_CASE("integer min unm") {
-    CHECK((-Literal::make_typed_from_value<xsd::Integer>(std::numeric_limits<xsd::Integer::cpp_type>::min())).null());
+    CHECK(!(-Literal::make_typed_from_value<xsd::Integer>(std::numeric_limits<xsd::Integer::cpp_type::small_type>::min())).null());
 }

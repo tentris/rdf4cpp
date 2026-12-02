@@ -236,9 +236,9 @@ TEST_CASE("decimal limits") {
         CHECK((Literal::make_typed<Decimal>("7000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("2333333333333333333.3333333333333333333"));
         CHECK((Literal::make_typed<Decimal>("10000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("3333333333333333333.3333333333333333333"));
         CHECK((Literal::make_typed<Decimal>("1000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("333333333333333333.33333333333333333333"));
-        CHECK((Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min()) / Literal::make_typed<Decimal>("-1")).null());
+        CHECK(!(Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min()) / Literal::make_typed<Decimal>("-1")).null());
         CHECK((Literal::make_typed<Integer>("10000000000000000000") / Literal::make_typed<Integer>("3")) == Literal::make_typed<Decimal>("3333333333333333333.3333333333333333333"));
-        CHECK((Literal::make_typed_from_value<Integer>(std::numeric_limits<Integer::cpp_type>::min()) / Literal::make_typed<Integer>("-1")).null());
+        CHECK(!(Literal::make_typed_from_value<Integer>(std::numeric_limits<Integer::cpp_type>::min()) / Literal::make_typed<Integer>("-1")).null());
     }
     SUBCASE("cast") {
         CHECK(Literal::make_typed_from_value<Double>(1.8e38).cast<Decimal>().null());
@@ -248,7 +248,7 @@ TEST_CASE("decimal limits") {
         CHECK(Literal::make_typed_from_value<Float>(-std::numeric_limits<float>::infinity()).cast<Decimal>().null());
     }
     SUBCASE("unm") {
-        CHECK((-Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min())).null());
+        CHECK(!(-Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min())).null());
     }
     SUBCASE("compare") {
         CHECK(Literal::make_typed<Decimal>("-0.00000000000000000000000000000000000001") > Literal::make_typed<Decimal>("-17014118346046923173168730371588410572"));
@@ -265,8 +265,8 @@ TEST_CASE("decimal limits") {
     SUBCASE("parse") {
         CHECK(Literal::make_typed<Decimal>("170141183460469231731687303715884105727.0") == Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal128>::max()));
         Literal l{};
-        CHECK_THROWS(l = Literal::make_typed<Decimal>("170141183460469231731687303715884105727.01"));
-        CHECK(l.null());
+        CHECK_NOTHROW(l = Literal::make_typed<Decimal>("170141183460469231731687303715884105727.01"));
+        CHECK(l.lexical_form() == "170141183460469231731687303715884105727.01");
     }
 }
 
@@ -276,7 +276,7 @@ TEST_CASE("decimal possible bug") {
     auto const lit2 = Literal::make_typed_from_value<datatypes::xsd::Double>(std::numeric_limits<double>::min()).cast<rdf4cpp::datatypes::xsd::Decimal>();
 
     auto const div_res = lit1 / lit2; // program crashes here if the bug is present
-    CHECK(div_res.null());
+    CHECK(!div_res.null());
 }
 
 TEST_CASE("decimal to float underflow") {
