@@ -1990,6 +1990,20 @@ TEST_CASE("a compact IRI term whose prefix has a keyword-like value") {
     }
 }
 
+TEST_CASE("a term with a keyword-like value in a protected context is not protected") {
+    // the value of x has the form of a keyword, so x has no term definition and the next context may define it
+    SUBCASE("a string, then a definition") {
+        jsonld_test_positive(R"({"@context": [{"@protected": true, "x": "@ignoreMe"}, {"x": "http://ex/x"}], "@id": "http://ex/s", "x": "v"})",
+                             "<http://ex/s> <http://ex/x> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a @reverse, then null") {
+        jsonld_test_positive(R"({"@context": [{"@vocab": "http://ex/v#", "@protected": true, "x": {"@reverse": "@ignoreMe"}}, {"x": null}], "@id": "http://ex/s", "x": "v", "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
     // the definition of the reverse term has to be iterated to its end, the iterator is shared with the definition that needs it
     SUBCASE("in @reverse") {
