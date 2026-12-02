@@ -2099,3 +2099,22 @@ TEST_CASE("a token that starts no json value is broken json, even in an entry th
         check(R"({"@id": "http://ex/s", "http://ex/p": "v"} @)");
     }
 }
+
+TEST_CASE("a node object with an @id that expands to nothing and a graph container with many values") {
+    // all values of a graph container have the same path. a check of each value reads the whole container again,
+    // and the string buffer of simdjson has space for only a few reads of each value.
+    auto const doc = [](std::string_view container, std::string_view key_prefix) {
+        std::string d = std::format(R"({{"@context": {{"g": {{"@id": "http://ex/g", "@container": {}}}}}, "@id": "@x", "g": {{)", container);
+        std::string const value(1000, 'a');
+        for (size_t i = 0; i < 64; ++i) {
+            d += std::format(R"({}"{}{}": {{"http://ex/p": "{}"}})", i == 0 ? "" : ", ", key_prefix, i, value);
+        }
+        return d + "}}";
+    };
+    SUBCASE("graph index map") {
+        jsonld_test_positive(doc(R"(["@graph", "@index"])", "i"), "", "http://ex/doc");
+    }
+    SUBCASE("graph id map") {
+        jsonld_test_positive(doc(R"(["@graph", "@id"])", "http://ex/i"), "", "http://ex/doc");
+    }
+}
