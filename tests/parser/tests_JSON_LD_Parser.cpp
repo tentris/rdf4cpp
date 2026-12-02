@@ -1876,6 +1876,34 @@ TEST_CASE("a node object wrapped in @set") {
     }
 }
 
+TEST_CASE("an array wrapped in @set as a value of a map container") {
+    // the expansion of {"@set": [...]} is the array. parse reads a value of a map container after the expansion of the whole node object
+    SUBCASE("in an index map") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@index"}}, "@id": "http://ex/s", "p": {"a": {"@set": [{"@id": "http://ex/o"}, "v"]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\" .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in an index map, as one of the values of an index") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@index"}}, "@id": "http://ex/s", "p": {"a": [{"@set": [{"@id": "http://ex/o"}]}, {"@id": "http://ex/o2"}]}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/p> <http://ex/o2> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in an id map with the key @none") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@id"}}, "@id": "http://ex/s", "p": {"@none": {"@set": [{"http://ex/q": "v"}]}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a type map with the key @none") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@type"}}, "@id": "http://ex/s", "p": {"@none": {"@set": [{"@id": "http://ex/o"}]}}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("an array in a nested @set") {
     // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
     SUBCASE("as the value of a property") {
