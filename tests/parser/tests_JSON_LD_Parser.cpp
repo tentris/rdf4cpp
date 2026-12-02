@@ -2218,3 +2218,13 @@ TEST_CASE("a property key with a json escape") {
                              "http://ex/doc");
     }
 }
+
+TEST_CASE("an unused scalar entry of a node object at the depth limit of simdjson") {
+    // the node object is at the deepest level of the document that simdjson allows for an object.
+    // the entry "x" is dropped and is one level deeper, but a scalar has no nesting levels below it.
+    static constexpr size_t arrays = simdjson::DEFAULT_MAX_DEPTH - 3;
+    std::string const open(arrays, '['), close(arrays, ']');
+    auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "http://ex/p": )" + open + R"({"@id": "http://ex/o", "x": 1, "http://ex/q": "v"})" + close + "}", "http://ex/doc", {});
+    CHECK(r.errors == "");
+    CHECK(r.quads == "<http://ex/s> <http://ex/p> <http://ex/o> .\n<http://ex/o> <http://ex/q> \"v\" .\n");
+}
