@@ -2061,6 +2061,70 @@ TEST_CASE("a broken json atom is reported as broken json, not as a bare simdjson
     }
 }
 
+TEST_CASE("broken json in the expansion is not reported as an invalid term definition") {
+    // the broken json is in a value of the node object, not in a term definition
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors.contains("broken json"));
+        CHECK_FALSE(r.errors.contains("term definition"));
+    };
+    SUBCASE("in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": @})");
+    }
+    SUBCASE("in a @list without an active property") {
+        check(R"([{"@id": "http://ex/s", "http://ex/p": "v"}, {"@list": [@]}])");
+    }
+    SUBCASE("in a keyword that is not used in a node object") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "@version": @})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": @}})");
+    }
+}
+
+TEST_CASE("a broken json atom in an unused value or a json literal is reported as broken json") {
+    // simdjson gives INCORRECT_TYPE for a broken atom, which does not tell the user that the json is malformed
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+        CHECK_FALSE(r.errors.contains("INCORRECT_TYPE"));
+    };
+    SUBCASE("null in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": nul})");
+    }
+    SUBCASE("true in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": tru})");
+    }
+    SUBCASE("false in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": fals})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": nul}})");
+    }
+    SUBCASE("in a reverse term definition") {
+        check(R"({"@context": {"r": {"@reverse": "http://ex/r", "@language": nul}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+}
+
+TEST_CASE("a @type array with an element that is no string is an invalid type value") {
+    SUBCASE("a number") {
+        auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "@type": ["http://ex/T", 1], "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "invalid type value\n");
+        CHECK(r.quad_count == 0);
+    }
+    SUBCASE("a broken atom") {
+        auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "@type": [nul], "http://ex/p": "v"})", "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK_FALSE(r.errors.contains("INCORRECT_TYPE"));
+        CHECK(r.quad_count == 0);
+    }
+}
+
 TEST_CASE("a token that starts no json value is broken json, even in an entry the parser does not read") {
     // simdjson on-demand skips an unread value without validating it, so `"x": @` is not noticed.
     auto const check = [](std::string doc) {
