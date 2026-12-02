@@ -2038,6 +2038,24 @@ TEST_CASE("a term with a keyword-like value in a protected context is not protec
     }
 }
 
+TEST_CASE("a null context after a protected term with a keyword-like value") {
+    // the value of x has the form of a keyword, so x has no term definition and does not protect the context
+    SUBCASE("string") {
+        jsonld_test_positive(R"({"@context": {"@protected": true, "x": "@ignoreMe"}, "@id": "http://ex/s", "http://ex/p": {"@context": null, "@id": "http://ex/o"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@reverse") {
+        jsonld_test_positive(R"({"@context": {"@protected": true, "x": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "http://ex/p": {"@context": null, "@id": "http://ex/o"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a protected term with a definition still blocks the null context") {
+        jsonld_test_negative(R"({"@context": {"@protected": true, "x": "@ignoreMe", "y": "http://ex/y"}, "@id": "http://ex/s", "http://ex/p": {"@context": null, "@id": "http://ex/o"}})",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
     // the definition of the reverse term has to be iterated to its end, the iterator is shared with the definition that needs it
     SUBCASE("in @reverse") {
