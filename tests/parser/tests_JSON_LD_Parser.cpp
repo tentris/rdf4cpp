@@ -2321,6 +2321,12 @@ TEST_CASE("a token that starts no json value is broken json, even in an entry th
     SUBCASE("after the document") {
         check(R"({"@id": "http://ex/s", "http://ex/p": "v"} @)");
     }
+    SUBCASE("after the document, before a }") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v"} @ })");
+    }
+    SUBCASE("a second node object after the document") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v"} {"@id": "http://ex/t", "http://ex/p": "w"})");
+    }
 }
 
 TEST_CASE("a node object with an @id that expands to nothing and a graph container with many values") {
