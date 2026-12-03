@@ -755,7 +755,7 @@ namespace rdf4cpp::parser {
         }
         try {
             simdjson::ondemand::parser parser{};
-            auto c = parser.allocate(json_data_->size() * BufferSizeMult);
+            auto c = parser.allocate(json_data_->size() * json_ld::ContextParser::BufferSizeMult);
             if (c != simdjson::SUCCESS) {
                 co_yield fail(json_ld::make_error(ParsingError::Type::BadSyntax, "failed to allocate parser"));
                 co_return;

@@ -2069,3 +2069,54 @@ TEST_CASE("a token that starts no json value is broken json, even in an entry th
         check(R"({"@id": "http://ex/s", "http://ex/p": "v"} @)");
     }
 }
+
+TEST_CASE("a long IRI in a reverse term of a context that has its own json parser") {
+    // a scoped context, a remote context and an imported context each have their own simdjson parser.
+    // a scoped context gets a new parser on its definition and on every use during expansion.
+    // the string buffer of this parser has space for only one copy of the strings in the context.
+    // a second read of a long value writes past the end of the buffer.
+    std::string const iri = "http://ex/" + std::string(200000, 'a');
+    std::string const reverse_term = R"({"r": {"@reverse": ")" + iri + R"("}})";
+    SUBCASE("@reverse in a property-scoped context, used on a value") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "t": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/t> \"v\" .\n");
+    }
+    SUBCASE("@reverse in a property-scoped context, used on a node object") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "t": {"@id": "http://ex/o"}})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/t> <http://ex/o> .\n");
+    }
+    SUBCASE("@reverse in a type-scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"T": {"@id": "http://ex/T", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "@type": "T"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n");
+    }
+    SUBCASE("@reverse in the scoped context of a type map index") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"@version": 1.1, "m": {"@id": "http://ex/m", "@container": "@type"}, "T": {"@id": "http://ex/T", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "m": {"T": {"@id": "http://ex/o"}}})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/m> <http://ex/o> .\n<http://ex/o> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n");
+    }
+    SUBCASE("@reverse in a scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@type in a reverse term of a scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": {"r": {"@type": ")" + iri + R"(", "@reverse": "http://ex/r"}}}}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@reverse in a remote context") {
+        std::map<std::string, std::string, std::less<>> const docs{{"http://ex/ctx.jsonld", R"({"@context": )" + reverse_term + "}"}};
+        auto const r = parse_with_remote_documents(R"({"@context": "http://ex/ctx.jsonld", "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", docs);
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@reverse in an imported context") {
+        std::map<std::string, std::string, std::less<>> const docs{{"http://ex/imp.jsonld", R"({"@context": )" + reverse_term + "}"}};
+        auto const r = parse_with_remote_documents(R"({"@context": {"@version": 1.1, "@import": "http://ex/imp.jsonld"}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", docs);
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+}
