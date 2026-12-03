@@ -124,7 +124,7 @@ namespace rdf4cpp {
                     auto n = c - '0';
                     UnscaledValue_t next_unscaled;
                     if (detail::mul_checked<OverflowMode::Checked>(unscaled_value, UnscaledValue_t{base}, next_unscaled)
-                        || detail::add_checked<OverflowMode::Checked>(next_unscaled, UnscaledValue_t{n}, next_unscaled)) {
+                        || detail::sub_checked<OverflowMode::Checked>(next_unscaled, UnscaledValue_t{n}, next_unscaled)) {  // accumulate negative, the negative range is larger
                         if (decimal && n == 0) {
                             overflow_decimal = true;
                             continue;
@@ -144,11 +144,8 @@ namespace rdf4cpp {
                     // xsd:decimal requires at least one digit, rejects "", "-", "."
                     throw InvalidNode{"http://www.w3.org/2001/XMLSchema#decimal parsing error: no digits found"};
                 }
-                if (unscaled_value == 0) {
-                    neg = false;
-                }
-                if (neg) {
-                    unscaled_value = -unscaled_value;
+                if (!neg && detail::sub_checked<OverflowMode::Checked>(UnscaledValue_t{0}, unscaled_value, unscaled_value)) {
+                    throw InvalidNode{"http://www.w3.org/2001/XMLSchema#decimal parsing error: unscaled_value overflow"};
                 }
             }
 

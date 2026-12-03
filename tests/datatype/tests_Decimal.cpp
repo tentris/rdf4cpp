@@ -288,3 +288,192 @@ TEST_CASE("decimal to float underflow") {
     CHECK_FALSE(std::signbit(y.value<datatypes::xsd::Float>()));
     CHECK_EQ(y.lexical_form(), "0.0E0");
 }
+
+TEST_CASE("PrecisionVariant") {
+    using D = datatypes::xsd::Decimal;
+    using Small = D::cpp_type::small_type;
+    using Big = D::cpp_type::big_type;
+    namespace dtl = dice::template_library;
+
+    std::string const small_max = "170141183460469231731687303715884105727.0";
+    std::string const small_min = "-170141183460469231731687303715884105728.0";
+    std::string const small_max_p1 = "170141183460469231731687303715884105728.0";
+    std::string const small_min_m1 = "-170141183460469231731687303715884105729.0";
+    std::string const huge = "123456789012345678901234567890123456789012345.6789";
+    std::string const long_frac = "0.123456789012345678901234567890123456789012345";  // too many digits for Small
+    std::string const tiny = "0.00000000000000000000000000000000000000000000000001";    // few digits but large exponent, fits Small
+
+    static constexpr auto is_small = [](Literal const &l) { return dtl::holds_alternative<Small>(l.value<D>()); };
+    static constexpr auto is_big = [](Literal const &l) { return dtl::holds_alternative<Big>(l.value<D>()); };
+
+    REQUIRE(std::string{std::numeric_limits<Small>::max()} == small_max);
+    REQUIRE(std::string{std::numeric_limits<Small>::min()} == small_min);
+
+    SUBCASE("from string") {
+        for (auto const &s : {std::string{"0.0"}, std::string{"4.2"}, std::string{"-4.2"}, small_max, small_min, tiny, "-" + tiny,
+                              std::string{"17014118346046923173168730371588410572.7"}, std::string{"0.17014118346046923173168730371588410572"}}) {
+            INFO(s);
+            auto const lit = Literal::make_typed<D>(s);
+            CHECK(is_small(lit));
+            CHECK(lit.value<D>() == D::cpp_type{Big{s}});
+        }
+        for (auto const &s : {small_max_p1, small_min_m1, huge, "-" + huge, long_frac, "-" + long_frac,
+                              std::string{"170141183460469231731687303715884105727.01"}}) {
+            INFO(s);
+            auto const lit = Literal::make_typed<D>(s);
+            CHECK(is_big(lit));
+            CHECK(lit.value<D>() == D::cpp_type{Big{s}});
+        }
+
+        // more digits than Small can hold, but value fits into Small
+        auto const lz = Literal::make_typed<D>("+0000000000000000000000000000000000000000000004.2");
+        CHECK(is_small(lz));
+        CHECK(lz.value<D>() == D::cpp_type{Small{"4.2"}});
+
+        auto const tz = Literal::make_typed<D>("-4.2000000000000000000000000000000000000000000000");
+        CHECK(is_small(tz));
+        CHECK(tz.value<D>() == D::cpp_type{Small{"-4.2"}});
+    }
+
+    SUBCASE("to string") {
+        CHECK(Literal::make_typed_from_value<D>(Small{0}).lexical_form() == "0.0");
+        CHECK(Literal::make_typed_from_value<D>(Small{"-4.2"}).lexical_form() == "-4.2");
+        CHECK(Literal::make_typed_from_value<D>(std::numeric_limits<Small>::max()).lexical_form() == small_max);
+        CHECK(Literal::make_typed_from_value<D>(std::numeric_limits<Small>::min()).lexical_form() == small_min);
+
+        CHECK(Literal::make_typed_from_value<D>(Big{small_max_p1}).lexical_form() == small_max_p1);
+        CHECK(Literal::make_typed_from_value<D>(Big{small_min_m1}).lexical_form() == small_min_m1);
+        CHECK(Literal::make_typed_from_value<D>(Big{huge}).lexical_form() == huge);
+        CHECK(Literal::make_typed_from_value<D>(Big{"-" + huge}).lexical_form() == "-" + huge);
+        CHECK(Literal::make_typed_from_value<D>(Big{long_frac}).lexical_form() == long_frac);
+
+        // big type holding a value that would fit into small
+        CHECK(Literal::make_typed_from_value<D>(Big{42}).lexical_form() == "42.0");
+        CHECK(Literal::make_typed_from_value<D>(Big{"-4.2"}).lexical_form() == "-4.2");
+        CHECK(Literal::make_typed_from_value<D>(Big{"-0.005"}).lexical_form() == "-0.005");
+        CHECK(Literal::make_typed_from_value<D>(Big{0}).lexical_form() == "0.0");
+
+        // canonical form of parsed values
+        CHECK(Literal::make_typed<D>("+0004.200").lexical_form() == "4.2");
+        CHECK(Literal::make_typed<D>("-000" + huge + "000").lexical_form() == "-" + huge);
+        CHECK(Literal::make_typed<D>("+000" + small_max_p1).lexical_form() == small_max_p1);
+        CHECK(Literal::make_typed<D>("170141183460469231731687303715884105728").lexical_form() == small_max_p1);
+
+        // round trip
+        for (auto const &s : {small_max, small_min, small_max_p1, small_min_m1, huge, "-" + huge, long_frac, tiny}) {
+            INFO(s);
+            CHECK(Literal::make_typed<D>(s).lexical_form() == s);
+        }
+    }
+
+    SUBCASE("operators") {
+        auto const max = Literal::make_typed_from_value<D>(std::numeric_limits<Small>::max());
+        auto const min = Literal::make_typed_from_value<D>(std::numeric_limits<Small>::min());
+        auto const one = Literal::make_typed_from_value<D>(Small{1});
+        auto const two = Literal::make_typed_from_value<D>(Small{2});
+        auto const half = Literal::make_typed<D>("0.5");
+        auto const big = Literal::make_typed<D>(huge);
+        auto const max_p1 = Literal::make_typed<D>(small_max_p1);
+
+        SUBCASE("small op small stays small") {
+            auto const r = two + half;
+            CHECK(r.datatype_eq<D>());
+            CHECK(is_small(r));
+            CHECK(r.lexical_form() == "2.5");
+            CHECK(is_small(half - two));
+            CHECK((half - two).lexical_form() == "-1.5");
+            CHECK(is_small(two * half));
+            CHECK((two * half).value<D>() == 1);
+            CHECK(is_small(one / two));
+            CHECK((one / two).lexical_form() == "0.5");
+            CHECK(is_small(-half));
+            CHECK((-half).lexical_form() == "-0.5");
+        }
+
+        SUBCASE("small op small promotes to big") {
+            auto const add = max + one;
+            CHECK(add.datatype_eq<D>());
+            CHECK(is_big(add));
+            CHECK(add.lexical_form() == small_max_p1);
+            CHECK(add == max_p1);
+
+            auto const sub = min - one;
+            CHECK(sub.datatype_eq<D>());
+            CHECK(is_big(sub));
+            CHECK(sub.lexical_form() == small_min_m1);
+
+            auto const mul = max * two;
+            CHECK(mul.datatype_eq<D>());
+            CHECK(is_big(mul));
+            CHECK(mul.lexical_form() == "340282366920938463463374607431768211454.0");
+
+            auto const div = max / half;
+            CHECK(div.datatype_eq<D>());
+            CHECK(is_big(div));
+            CHECK(div.lexical_form() == "340282366920938463463374607431768211454.0");
+
+            auto const neg = -min;
+            CHECK(neg.datatype_eq<D>());
+            CHECK(is_big(neg));
+            CHECK(neg.lexical_form() == small_max_p1);
+
+            auto const abs = min.abs();
+            CHECK(is_big(abs));
+            CHECK(abs.lexical_form() == small_max_p1);
+
+            // precision overflow: the value is small, but the result needs too many digits
+            auto const p = Literal::make_typed<D>("1.00000000000000000001");
+            CHECK(is_small(p));
+            auto const sq = p * p;
+            CHECK(is_big(sq));
+            CHECK(sq.lexical_form() == "1.0000000000000000000200000000000000000001");
+
+            // scale alignment overflows Small
+            auto const t = Literal::make_typed<D>("0.00000000000000000000000000000000000001");
+            CHECK(is_small(t));
+            auto const sum = max + t;
+            CHECK(is_big(sum));
+            CHECK(sum.lexical_form() == "170141183460469231731687303715884105727.00000000000000000000000000000000000001");
+        }
+
+        SUBCASE("mixed small and big") {
+            CHECK((big + one).value<D>() == D::cpp_type{Big{"123456789012345678901234567890123456789012346.6789"}});
+            CHECK((one + big).value<D>() == D::cpp_type{Big{"123456789012345678901234567890123456789012346.6789"}});
+            CHECK((big - one).value<D>() == D::cpp_type{Big{"123456789012345678901234567890123456789012344.6789"}});
+            CHECK((one - big).value<D>() == D::cpp_type{Big{"-123456789012345678901234567890123456789012344.6789"}});
+            CHECK((big * two).value<D>() == D::cpp_type{Big{"246913578024691357802469135780246913578024691.3578"}});
+            CHECK((big / two).value<D>() == D::cpp_type{Big{"61728394506172839450617283945061728394506172.83945"}});
+            CHECK((big * half).value<D>() == D::cpp_type{Big{"61728394506172839450617283945061728394506172.83945"}});
+            CHECK((-big).lexical_form() == "-" + huge);
+            CHECK((big * big).value<D>() == D::cpp_type{Big{huge} * Big{huge}});
+        }
+
+        SUBCASE("big result fitting into small") {
+            auto const r = max_p1 - one;
+            CHECK(r.datatype_eq<D>());
+            CHECK(r.value<D>() == D::cpp_type{std::numeric_limits<Small>::max()});
+            CHECK(r.lexical_form() == small_max);
+            CHECK(r == max);
+            CHECK((big - big).value<D>() == 0);
+            CHECK((big - big).ebv() == TriBool::False);
+            CHECK((max_p1 / max_p1).lexical_form() == "1.0");
+        }
+
+        SUBCASE("division by zero") {
+            auto const zero = Literal::make_typed_from_value<D>(Small{0});
+            CHECK((one / zero).null());
+            CHECK((big / zero).null());
+            CHECK((big / Literal::make_typed_from_value<D>(Big{0})).null());
+        }
+
+        SUBCASE("comparison") {
+            CHECK(max.compare(max_p1) == std::partial_ordering::less);
+            CHECK(max_p1.compare(max) == std::partial_ordering::greater);
+            CHECK(min.compare(Literal::make_typed<D>(small_min_m1)) == std::partial_ordering::greater);
+            CHECK(big.compare(one) == std::partial_ordering::greater);
+            CHECK(Literal::make_typed<D>(long_frac).compare(half) == std::partial_ordering::less);
+            CHECK(max_p1.compare(max + one) == std::partial_ordering::equivalent);
+            CHECK(Literal::make_typed_from_value<D>(Big{"4.2"}).compare(Literal::make_typed_from_value<D>(Small{"4.2"})) == std::partial_ordering::equivalent);
+        }
+    }
+}
