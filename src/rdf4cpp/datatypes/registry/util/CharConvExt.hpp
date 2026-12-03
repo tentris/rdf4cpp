@@ -130,11 +130,13 @@ F from_chars(std::string_view s) {
     }
 
     auto const pos = s.find_first_not_of('0');
+    F ret;
     if (pos == std::string_view::npos) {
         if (s.empty()) [[unlikely]] {
             throw InvalidNode{std::format("{} parsing error: expected at least one digit", datatype)};
         }
-        return F{0}; // only zeros
+        ret = F{0}; // only zeros
+        return ret;
     }
     s.remove_prefix(pos);
 
@@ -144,7 +146,7 @@ F from_chars(std::string_view s) {
     }
 
     try {
-        F ret{s};
+        ret = F{s};
         if (negative) {
             ret.backend().negate();
         }
