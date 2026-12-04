@@ -18,6 +18,23 @@ TEST_CASE("integer capabilities") {
     static_assert(std::numeric_limits<datatypes::xsd::Integer::cpp_type::small_type>::digits10 > 16);
 }
 
+TEST_CASE("integer numeric_limits") {
+    using T = datatypes::xsd::Integer::cpp_type;
+    using L = std::numeric_limits<T>;
+    using BL = std::numeric_limits<T::big_type>;
+    static_assert(L::is_specialized);
+    static_assert(L::is_exact == BL::is_exact);
+    static_assert(L::is_integer == BL::is_integer);
+    static_assert(L::is_signed == BL::is_signed);
+    static_assert(L::is_bounded == BL::is_bounded);
+    static_assert(L::digits == BL::digits);
+    static_assert(L::radix == BL::radix);
+    static_assert(std::same_as<decltype(L::max()), T>);
+    CHECK(L::max() == T{BL::max()});
+    CHECK(L::min() == T{BL::min()});
+    CHECK(L::lowest() == T{BL::lowest()});
+}
+
 TEST_CASE("Datatype Integer") {
     CHECK(storage::default_node_storage.has_specialized_storage_for(datatypes::xsd::Integer::fixed_id));
 
@@ -210,11 +227,22 @@ TEST_CASE("PrecisionVariant") {
         CHECK(Literal::make_typed_from_value<I>(Big{"-" + huge}).lexical_form() == "-" + huge);
 
         // big type holding a value that would fit into small
+        CHECK(is_small(Literal::make_typed_from_value<I>(Big{42})));
+        CHECK(is_small(Literal::make_typed_from_value<I>(Big{-42})));
+        CHECK(is_small(Literal::make_typed_from_value<I>(Big{0})));
+        CHECK(is_small(Literal::make_typed_from_value<I>(Big{small_max})));
+        CHECK(is_small(Literal::make_typed_from_value<I>(Big{small_min})));
+        CHECK(dtl::holds_alternative<Small>(I::cpp_type{Big{42}}));
+        CHECK(dtl::holds_alternative<Small>(I::cpp_type{Big{small_max}}));
+        CHECK(dtl::holds_alternative<Small>(I::cpp_type{Big{small_min}}));
+        CHECK(dtl::holds_alternative<Big>(I::cpp_type{Big{small_max_p1}}));
+        CHECK(dtl::holds_alternative<Big>(I::cpp_type{Big{small_min_m1}}));
         CHECK(Literal::make_typed_from_value<I>(Big{42}).lexical_form() == "42");
         CHECK(Literal::make_typed_from_value<I>(Big{-42}).lexical_form() == "-42");
         CHECK(Literal::make_typed_from_value<I>(Big{0}).lexical_form() == "0");
 
         // canonical form of parsed values
+        CHECK(is_small(Literal::make_typed<I>("+00042")));
         CHECK(Literal::make_typed<I>("+00042").lexical_form() == "42");
         CHECK(Literal::make_typed<I>("-000" + huge).lexical_form() == "-" + huge);
         CHECK(Literal::make_typed<I>("+000" + small_max_p1).lexical_form() == small_max_p1);
@@ -233,6 +261,13 @@ TEST_CASE("PrecisionVariant") {
         auto const two = Literal::make_typed_from_value<I>(Small{2});
         auto const big = Literal::make_typed<I>(huge);
         auto const max_p1 = Literal::make_typed<I>(small_max_p1);
+
+        CHECK(is_small(max));
+        CHECK(is_small(min));
+        CHECK(is_small(one));
+        CHECK(is_small(two));
+        CHECK(is_big(big));
+        CHECK(is_big(max_p1));
 
         SUBCASE("small op small stays small") {
             auto const r = two + one;
@@ -291,16 +326,24 @@ TEST_CASE("PrecisionVariant") {
         SUBCASE("big result fitting into small") {
             auto const r = max_p1 - one;
             CHECK(r.datatype_eq<I>());
+            CHECK(is_small(r));
             CHECK(r.value<I>() == std::numeric_limits<Small>::max());
             CHECK(r.lexical_form() == small_max);
             CHECK(r == max);
+            CHECK(is_small(big - big));
             CHECK((big - big).value<I>() == 0);
+            CHECK(is_small(max_p1 + (-one)));
+            CHECK(is_small(-max_p1));
+            CHECK((-max_p1).value<I>() == std::numeric_limits<Small>::min());
+            CHECK(is_small(big + (-big)));
+            CHECK(is_small((big * two) - big - big));
             CHECK((big - big).ebv() == TriBool::False);
         }
 
         SUBCASE("division") {
             auto const r = max_p1 / two;
             CHECK(r.datatype_eq<xsd::Decimal>());
+            CHECK(dtl::holds_alternative<xsd::Decimal::cpp_type::small_type>(r.value<xsd::Decimal>()));
             CHECK(r.lexical_form() == "85070591730234615865843651857942052864.0");
         }
 
@@ -310,6 +353,7 @@ TEST_CASE("PrecisionVariant") {
             CHECK(min.compare(Literal::make_typed<I>(small_min_m1)) == std::partial_ordering::greater);
             CHECK(big.compare(one) == std::partial_ordering::greater);
             CHECK(max_p1.compare(max + one) == std::partial_ordering::equivalent);
+            CHECK(is_small(max_p1 - one));
             CHECK(Literal::make_typed_from_value<I>(Big{42}).compare(Literal::make_typed_from_value<I>(Small{42})) == std::partial_ordering::equivalent);
         }
     }

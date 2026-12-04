@@ -17,6 +17,24 @@ TEST_CASE("decimal capabilities") {
     static_assert(datatypes::InlineableLiteralDatatype<datatypes::xsd::Decimal>);
 }
 
+TEST_CASE("decimal numeric_limits") {
+    using T = datatypes::xsd::Decimal::cpp_type;
+    using L = std::numeric_limits<T>;
+    using BL = std::numeric_limits<T::big_type>;
+    static_assert(L::is_specialized);
+    static_assert(L::is_exact == BL::is_exact);
+    static_assert(L::is_integer == BL::is_integer);
+    static_assert(L::is_signed == BL::is_signed);
+    static_assert(L::is_bounded == BL::is_bounded);
+    static_assert(L::digits == BL::digits);
+    static_assert(L::radix == BL::radix);
+    static_assert(std::same_as<decltype(L::max()), T>);
+    CHECK(L::max() == T{BL::max()});
+    CHECK(L::min() == T{BL::min()});
+    CHECK(L::lowest() == T{BL::lowest()});
+    CHECK(L::epsilon() == T{BL::epsilon()});
+}
+
 TEST_CASE("Datatype Decimal") {
     CHECK(storage::default_node_storage.has_specialized_storage_for(datatypes::xsd::Decimal::fixed_id));
 
@@ -233,16 +251,16 @@ TEST_CASE("decimal inlining sanity check") {
 TEST_CASE("decimal limits") {
     using namespace datatypes::xsd;
     SUBCASE("div") {
-        CHECK((Literal::make_typed<Decimal>("7000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("2333333333333333333.3333333333333333333"));
-        CHECK((Literal::make_typed<Decimal>("10000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("3333333333333333333.3333333333333333333"));
+        CHECK((Literal::make_typed<Decimal>("7000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("2333333333333333333.33333333333333333333"));
+        CHECK((Literal::make_typed<Decimal>("10000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("3333333333333333333.33333333333333333333"));
         CHECK((Literal::make_typed<Decimal>("1000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("333333333333333333.33333333333333333333"));
         CHECK(!(Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min()) / Literal::make_typed<Decimal>("-1")).null());
-        CHECK((Literal::make_typed<Integer>("10000000000000000000") / Literal::make_typed<Integer>("3")) == Literal::make_typed<Decimal>("3333333333333333333.3333333333333333333"));
+        CHECK((Literal::make_typed<Integer>("10000000000000000000") / Literal::make_typed<Integer>("3")) == Literal::make_typed<Decimal>("3333333333333333333.33333333333333333333"));
         CHECK(!(Literal::make_typed_from_value<Integer>(std::numeric_limits<Integer::cpp_type>::min()) / Literal::make_typed<Integer>("-1")).null());
     }
     SUBCASE("cast") {
-        CHECK(Literal::make_typed_from_value<Double>(1.8e38).cast<Decimal>().null());
-        CHECK(Literal::make_typed_from_value<Float>(1.8e38f).cast<Decimal>().null());
+        CHECK(!Literal::make_typed_from_value<Double>(1.8e38).cast<Decimal>().null());
+        CHECK(!Literal::make_typed_from_value<Float>(1.8e38f).cast<Decimal>().null());
         CHECK(Literal::make_typed_from_value<Double>(std::numeric_limits<double>::quiet_NaN()).cast<Decimal>().null());
         CHECK(Literal::make_typed_from_value<Double>(std::numeric_limits<double>::infinity()).cast<Decimal>().null());
         CHECK(Literal::make_typed_from_value<Float>(-std::numeric_limits<float>::infinity()).cast<Decimal>().null());
@@ -348,12 +366,28 @@ TEST_CASE("PrecisionVariant") {
         CHECK(Literal::make_typed_from_value<D>(Big{long_frac}).lexical_form() == long_frac);
 
         // big type holding a value that would fit into small
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{42})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{"-4.2"})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{"-0.005"})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{0})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{small_max})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{small_min})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{tiny})));
+        CHECK(is_small(Literal::make_typed_from_value<D>(Big{"4.2000000000000000000000000000000000000000000000"})));
+        CHECK(dtl::holds_alternative<Small>(D::cpp_type{Big{"4.2"}}));
+        CHECK(dtl::holds_alternative<Small>(D::cpp_type{Big{small_max}}));
+        CHECK(dtl::holds_alternative<Small>(D::cpp_type{Big{small_min}}));
+        CHECK(dtl::holds_alternative<Small>(D::cpp_type{Big{tiny}}));
+        CHECK(dtl::holds_alternative<Big>(D::cpp_type{Big{small_max_p1}}));
+        CHECK(dtl::holds_alternative<Big>(D::cpp_type{Big{small_min_m1}}));
+        CHECK(dtl::holds_alternative<Big>(D::cpp_type{Big{long_frac}}));
         CHECK(Literal::make_typed_from_value<D>(Big{42}).lexical_form() == "42.0");
         CHECK(Literal::make_typed_from_value<D>(Big{"-4.2"}).lexical_form() == "-4.2");
         CHECK(Literal::make_typed_from_value<D>(Big{"-0.005"}).lexical_form() == "-0.005");
         CHECK(Literal::make_typed_from_value<D>(Big{0}).lexical_form() == "0.0");
 
         // canonical form of parsed values
+        CHECK(is_small(Literal::make_typed<D>("+0004.200")));
         CHECK(Literal::make_typed<D>("+0004.200").lexical_form() == "4.2");
         CHECK(Literal::make_typed<D>("-000" + huge + "000").lexical_form() == "-" + huge);
         CHECK(Literal::make_typed<D>("+000" + small_max_p1).lexical_form() == small_max_p1);
@@ -374,6 +408,14 @@ TEST_CASE("PrecisionVariant") {
         auto const half = Literal::make_typed<D>("0.5");
         auto const big = Literal::make_typed<D>(huge);
         auto const max_p1 = Literal::make_typed<D>(small_max_p1);
+
+        CHECK(is_small(max));
+        CHECK(is_small(min));
+        CHECK(is_small(one));
+        CHECK(is_small(two));
+        CHECK(is_small(half));
+        CHECK(is_big(big));
+        CHECK(is_big(max_p1));
 
         SUBCASE("small op small stays small") {
             auto const r = two + half;
@@ -451,10 +493,22 @@ TEST_CASE("PrecisionVariant") {
         SUBCASE("big result fitting into small") {
             auto const r = max_p1 - one;
             CHECK(r.datatype_eq<D>());
+            CHECK(is_small(r));
             CHECK(r.value<D>() == D::cpp_type{std::numeric_limits<Small>::max()});
             CHECK(r.lexical_form() == small_max);
             CHECK(r == max);
+            CHECK(is_small(big - big));
             CHECK((big - big).value<D>() == 0);
+            CHECK(is_small(max_p1 / max_p1));
+            CHECK(is_small(max_p1 / two));
+            CHECK(is_small(max_p1 * half));
+            CHECK(is_small(-max_p1));
+            CHECK((-max_p1).value<D>() == D::cpp_type{std::numeric_limits<Small>::min()});
+            CHECK(is_small(big + (-big)));
+            CHECK(is_small((big * two) - big - big));
+            auto const lf = Literal::make_typed<D>(long_frac);
+            CHECK(is_small(lf - lf));
+            CHECK(is_small(lf / lf));
             CHECK((big - big).ebv() == TriBool::False);
             CHECK((max_p1 / max_p1).lexical_form() == "1.0");
         }
@@ -473,7 +527,172 @@ TEST_CASE("PrecisionVariant") {
             CHECK(big.compare(one) == std::partial_ordering::greater);
             CHECK(Literal::make_typed<D>(long_frac).compare(half) == std::partial_ordering::less);
             CHECK(max_p1.compare(max + one) == std::partial_ordering::equivalent);
+            CHECK(is_small(max_p1 - one));
             CHECK(Literal::make_typed_from_value<D>(Big{"4.2"}).compare(Literal::make_typed_from_value<D>(Small{"4.2"})) == std::partial_ordering::equivalent);
+        }
+    }
+
+    SUBCASE("to float/double") {
+        using F = datatypes::xsd::Float;
+        using Dbl = datatypes::xsd::Double;
+
+        for (auto const &s : {std::string{"0.0"}, std::string{"4.5"}, std::string{"-4.2"}, small_max, small_min, tiny,
+                              small_max_p1, small_min_m1, long_frac, "-" + long_frac, huge, "-" + huge}) {
+            INFO(s);
+            auto const lit = Literal::make_typed<D>(s);
+
+            auto const d = lit.cast<Dbl>();
+            REQUIRE(d.datatype_eq<Dbl>());
+            CHECK(d.value<Dbl>() == std::strtod(s.c_str(), nullptr));
+
+            // huge is out of range for float, which yields +-INF
+            auto const f = lit.cast<F>();
+            REQUIRE(f.datatype_eq<F>());
+            CHECK(f.value<F>() == std::strtof(s.c_str(), nullptr));
+        }
+
+        CHECK(std::isinf(Literal::make_typed<D>(huge).cast<F>().value<F>()));
+        CHECK(Literal::make_typed<D>(huge).cast<F>().value<F>() > 0);
+        CHECK(Literal::make_typed<D>("-" + huge).cast<F>().value<F>() < 0);
+        CHECK(Literal::make_typed<D>(small_max_p1).cast<Dbl>().value<Dbl>() == 0x1p127);
+    }
+
+    SUBCASE("from float/double") {
+        using F = datatypes::xsd::Float;
+        using Dbl = datatypes::xsd::Double;
+
+        SUBCASE("fits into small") {
+            auto const a = Literal::make_typed_from_value<Dbl>(4.5).cast<D>();
+            REQUIRE(a.datatype_eq<D>());
+            CHECK(is_small(a));
+            CHECK(a.lexical_form() == "4.5");
+
+            auto const b = Literal::make_typed_from_value<Dbl>(-0.1).cast<D>();
+            REQUIRE(b.datatype_eq<D>());
+            CHECK(is_small(b));
+            CHECK(b.value<D>() == D::cpp_type{Small{"-0.1"}});
+
+            auto const c = Literal::make_typed_from_value<F>(4.5f).cast<D>();
+            REQUIRE(c.datatype_eq<D>());
+            CHECK(is_small(c));
+            CHECK(c.lexical_form() == "4.5");
+
+            auto const z = Literal::make_typed_from_value<Dbl>(0.0).cast<D>();
+            REQUIRE(z.datatype_eq<D>());
+            CHECK(is_small(z));
+            CHECK(z.value<D>() == 0);
+
+            auto const e = Literal::make_typed_from_value<Dbl>(1e30).cast<D>();
+            REQUIRE(e.datatype_eq<D>());
+            CHECK(is_small(e));
+            CHECK(e.lexical_form() == "1000000000000000000000000000000.0");
+
+            auto const t = Literal::make_typed_from_value<Dbl>(1e-50).cast<D>();
+            REQUIRE(t.datatype_eq<D>());
+            CHECK(is_small(t));
+            CHECK(t.lexical_form() == tiny);
+        }
+
+        SUBCASE("does not fit into small") {
+            // values outside of Small's range must produce Big, not an error
+            for (double const v : {1e39, -1e39, 1e100, -1e300, std::numeric_limits<double>::max()}) {
+                INFO(v);
+                auto const lit = Literal::make_typed_from_value<Dbl>(v).cast<D>();
+                CHECK(lit.datatype_eq<D>());
+                if (!lit.datatype_eq<D>()) {
+                    continue;
+                }
+                CHECK(is_big(lit));
+                CHECK(lit.cast<Dbl>().value<Dbl>() == v);
+            }
+
+            for (float const v : {std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()}) {
+                INFO(v);
+                auto const lit = Literal::make_typed_from_value<F>(v).cast<D>();
+                CHECK(lit.datatype_eq<D>());
+                if (!lit.datatype_eq<D>()) {
+                    continue;
+                }
+                CHECK(is_big(lit));
+                CHECK(lit.cast<F>().value<F>() == v);
+            }
+        }
+
+        SUBCASE("not representable") {
+            CHECK(Literal::make_typed_from_value<Dbl>(std::numeric_limits<double>::infinity()).cast<D>().null());
+            CHECK(Literal::make_typed_from_value<Dbl>(-std::numeric_limits<double>::infinity()).cast<D>().null());
+            CHECK(Literal::make_typed_from_value<Dbl>(std::numeric_limits<double>::quiet_NaN()).cast<D>().null());
+            CHECK(Literal::make_typed_from_value<F>(std::numeric_limits<float>::infinity()).cast<D>().null());
+            CHECK(Literal::make_typed_from_value<F>(std::numeric_limits<float>::quiet_NaN()).cast<D>().null());
+        }
+    }
+
+    SUBCASE("to integer") {
+        using I = datatypes::xsd::Integer;
+        static constexpr auto int_is_small = [](Literal const &l) { return dtl::holds_alternative<I::cpp_type::small_type>(l.value<I>()); };
+        static constexpr auto int_is_big = [](Literal const &l) { return dtl::holds_alternative<I::cpp_type::big_type>(l.value<I>()); };
+
+        auto const a = Literal::make_typed<D>("4.7").cast<I>();
+        REQUIRE(a.datatype_eq<I>());
+        CHECK(int_is_small(a));
+        CHECK(a.lexical_form() == "4");
+        CHECK(Literal::make_typed<D>("-4.7").cast<I>().lexical_form() == "-4");
+
+        auto const lf = Literal::make_typed<D>(long_frac).cast<I>();
+        REQUIRE(lf.datatype_eq<I>());
+        CHECK(int_is_small(lf));
+        CHECK(lf.value<I>() == 0);
+
+        auto const mx = Literal::make_typed<D>(small_max).cast<I>();
+        REQUIRE(mx.datatype_eq<I>());
+        CHECK(int_is_small(mx));
+        CHECK(mx.lexical_form() == small_max.substr(0, small_max.size() - 2));
+
+        auto const mp = Literal::make_typed<D>(small_max_p1).cast<I>();
+        REQUIRE(mp.datatype_eq<I>());
+        CHECK(int_is_big(mp));
+        CHECK(mp.lexical_form() == small_max_p1.substr(0, small_max_p1.size() - 2));
+
+        auto const mm = Literal::make_typed<D>(small_min_m1).cast<I>();
+        REQUIRE(mm.datatype_eq<I>());
+        CHECK(int_is_big(mm));
+        CHECK(mm.lexical_form() == small_min_m1.substr(0, small_min_m1.size() - 2));
+
+        // truncation of a Big with fraction
+        auto const h = Literal::make_typed<D>("-" + huge).cast<I>();
+        REQUIRE(h.datatype_eq<I>());
+        CHECK(int_is_big(h));
+        CHECK(h.lexical_form() == "-123456789012345678901234567890123456789012345");
+
+        // Big decimal whose integer part fits into Small
+        auto const bs = Literal::make_typed<D>("42" + long_frac.substr(1)).cast<I>();
+        REQUIRE(bs.datatype_eq<I>());
+        CHECK(int_is_small(bs));
+        CHECK(bs.value<I>() == 42);
+    }
+
+    SUBCASE("from integer") {
+        using I = datatypes::xsd::Integer;
+
+        auto const a = Literal::make_typed<I>("42").cast<D>();
+        REQUIRE(a.datatype_eq<D>());
+        CHECK(is_small(a));
+        CHECK(a.lexical_form() == "42.0");
+
+        for (auto const &s : {small_max, small_min}) {
+            INFO(s);
+            auto const lit = Literal::make_typed<I>(s.substr(0, s.size() - 2)).cast<D>();
+            REQUIRE(lit.datatype_eq<D>());
+            CHECK(is_small(lit));
+            CHECK(lit.lexical_form() == s);
+        }
+
+        for (auto const &s : {small_max_p1, small_min_m1, std::string{"123456789012345678901234567890123456789012345.0"}}) {
+            INFO(s);
+            auto const lit = Literal::make_typed<I>(s.substr(0, s.size() - 2)).cast<D>();
+            REQUIRE(lit.datatype_eq<D>());
+            CHECK(is_big(lit));
+            CHECK(lit.lexical_form() == s);
         }
     }
 }

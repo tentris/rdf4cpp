@@ -5,6 +5,27 @@
 #include <rdf4cpp/InvalidNode.hpp>
 #include <rdf4cpp/datatypes/registry/util/CharConvExt.hpp>
 
+#ifndef DOXYGEN_PARSER
+
+namespace rdf4cpp::util {
+    static dice::template_library::variant2<Int128, BigInt> select_prec(BigInt i) {
+        try {
+            return dice::template_library::variant2<Int128, BigInt>{static_cast<Int128>(i)};
+        }
+        catch (const std::overflow_error&) {
+            return dice::template_library::variant2<Int128, BigInt>{std::move(i)};
+        }
+        catch (const std::range_error&) {
+            return dice::template_library::variant2<Int128, BigInt>{std::move(i)};
+        }
+    }
+
+    template<>
+    PrecisionVariant<Int128, BigInt>::PrecisionVariant(BigInt b) : value_(select_prec(std::move(b))) {}
+}
+
+#endif
+
 namespace rdf4cpp::datatypes::registry {
 
 #ifndef DOXYGEN_PARSER
@@ -74,7 +95,7 @@ std::expected<capabilities::Numeric<xsd_integer>::abs_result_cpp_type, DynamicEr
 
 template<>
 std::expected<capabilities::Numeric<xsd_integer>::abs_result_cpp_type, DynamicError> capabilities::Numeric<xsd_integer>::neg(cpp_type const &operand) noexcept {
-    return mul(operand, cpp_type{cpp_type::first_type{-1}});
+    return mul(operand, cpp_type{cpp_type::small_type{-1}});
 }
 
 template<>
@@ -103,7 +124,7 @@ std::expected<capabilities::Numeric<xsd_integer>::ceil_result_cpp_type, DynamicE
 
 template<>
 std::expected<capabilities::Default<xsd_integer>::cpp_type, DynamicError> capabilities::Numeric<xsd_integer>::from_multiplicity(uint64_t multiplicity) noexcept {
-    return cpp_type{cpp_type::first_type{multiplicity}}; // any 64bit integer is exactly representable in Int128
+    return cpp_type{cpp_type::small_type{multiplicity}}; // any 64bit integer is exactly representable in Int128
 }
 
 template<>

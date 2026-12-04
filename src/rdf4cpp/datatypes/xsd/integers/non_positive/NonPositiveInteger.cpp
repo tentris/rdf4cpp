@@ -10,7 +10,9 @@ namespace rdf4cpp::datatypes::registry {
 #ifndef DOXYGEN_PARSER
 template<>
 capabilities::Default<xsd_non_positive_integer>::cpp_type capabilities::Default<xsd_non_positive_integer>::from_string(std::string_view s) {
-    cpp_type ret = Default<xsd_integer>::from_string(s);
+    auto ret = cpp_type::parse(s, []<typename T>(std::string_view s) {
+        return util::from_chars<T, identifier>(s);
+    });
 
     if (ret > 0) {
         throw InvalidNode{std::format("{} parsing error: found non-negative value", identifier)};

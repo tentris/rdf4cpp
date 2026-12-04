@@ -12,6 +12,15 @@
 
 #include <boost/multiprecision/cpp_dec_float.hpp>
 
+#ifndef DOXYGEN_PARSER
+namespace rdf4cpp::util {
+    template<>
+    PrecisionVariant<Decimal128, rdf4cpp::BigDecimal>::PrecisionVariant(Decimal128 b);
+    template<>
+    PrecisionVariant<Decimal128, rdf4cpp::BigDecimal>::PrecisionVariant(rdf4cpp::BigDecimal b);
+}
+#endif
+
 namespace rdf4cpp::datatypes::registry {
 
 #ifndef DOXYGEN_PARSER

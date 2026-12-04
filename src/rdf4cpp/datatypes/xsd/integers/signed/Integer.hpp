@@ -8,6 +8,13 @@
 #include <rdf4cpp/datatypes/xsd/Decimal.hpp>
 #include <rdf4cpp/util/PrecisionVariant.hpp>
 
+#ifndef DOXYGEN_PARSER
+namespace rdf4cpp::util {
+    template<>
+    PrecisionVariant<Int128, BigInt>::PrecisionVariant(BigInt b);
+}
+#endif
+
 namespace rdf4cpp::datatypes::registry {
 
 #ifndef DOXYGEN_PARSER

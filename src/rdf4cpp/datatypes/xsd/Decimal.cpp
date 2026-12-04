@@ -9,6 +9,28 @@
 #include <rdf4cpp/InvalidNode.hpp>
 #include <rdf4cpp/datatypes/registry/util/CharConvExt.hpp>
 
+#ifndef DOXYGEN_PARSER
+namespace rdf4cpp::util {
+    template<>
+    PrecisionVariant<Decimal128, rdf4cpp::BigDecimal>::PrecisionVariant(Decimal128 b) : value_(b) {
+        dice::template_library::get<Decimal128>(value_).normalize();
+    }
+
+    static dice::template_library::variant2<Decimal128, rdf4cpp::BigDecimal> select_prec(rdf4cpp::BigDecimal i) {
+        i.normalize();
+        try {
+            return dice::template_library::variant2<Decimal128, rdf4cpp::BigDecimal>{static_cast<Decimal128>(i)};
+        }
+        catch (const InvalidNode&) {
+            return dice::template_library::variant2<Decimal128, rdf4cpp::BigDecimal>{std::move(i)};
+        }
+    }
+
+    template<>
+    PrecisionVariant<Decimal128, rdf4cpp::BigDecimal>::PrecisionVariant(rdf4cpp::BigDecimal b) : value_(select_prec(std::move(b))) {}
+}
+#endif
+
 namespace rdf4cpp::datatypes::registry {
 
 #ifndef DOXYGEN_PARSER
@@ -67,7 +89,12 @@ std::expected<capabilities::Numeric<xsd_decimal>::div_result_cpp_type, DynamicEr
     }
 
     return lhs.apply_op(rhs, []<typename T>(const T& lhs, const T& rhs) {
-        return lhs.div_checked(rhs, T::default_max_scale_increase, rdf4cpp::util::RoundingMode::Trunc);
+        if constexpr (std::same_as<T, cpp_type::small_type>) {
+            return lhs.template div_checked<rdf4cpp::util::DivUnderflowMode::Error>(rhs, T::default_max_scale_increase, rdf4cpp::util::RoundingMode::Trunc);
+        }
+        else {
+            return lhs.template div_checked<rdf4cpp::util::DivUnderflowMode::Round>(rhs, T::default_max_scale_increase, rdf4cpp::util::RoundingMode::Trunc);
+        }
     });
 }
 
@@ -87,7 +114,7 @@ std::expected<capabilities::Numeric<xsd_decimal>::abs_result_cpp_type, DynamicEr
 
 template<>
 std::expected<capabilities::Numeric<xsd_decimal>::abs_result_cpp_type, DynamicError> capabilities::Numeric<xsd_decimal>::neg(cpp_type const &operand) noexcept {
-    return mul(operand, cpp_type{cpp_type::first_type{-1}});
+    return mul(operand, cpp_type{cpp_type::small_type{-1}});
 }
 
 template<>
@@ -213,7 +240,11 @@ std::expected<capabilities::Promotable<xsd_decimal>::cpp_type, DynamicError> cap
     try {
         return cpp_type{static_cast<cpp_type::small_type>(value)};
     } catch (std::exception const &) {
-        return std::unexpected{DynamicError::InvalidValueForCast};
+        try {
+            return cpp_type{static_cast<cpp_type::big_type>(value)};
+        } catch (std::exception const &) {
+            return std::unexpected{DynamicError::InvalidValueForCast};
+        }
     }
 }
 
@@ -231,7 +262,11 @@ std::expected<capabilities::Promotable<xsd_decimal>::cpp_type, DynamicError> cap
     try {
         return cpp_type{static_cast<cpp_type::small_type>(value)};
     } catch (std::exception const &) {
-        return std::unexpected{DynamicError::InvalidValueForCast};
+        try {
+            return cpp_type{static_cast<cpp_type::big_type>(value)};
+        } catch (std::exception const &) {
+            return std::unexpected{DynamicError::InvalidValueForCast};
+        }
     }
 }
 
