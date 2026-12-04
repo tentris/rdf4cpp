@@ -121,6 +121,19 @@ template<datatypes::LiteralDatatype T>
     return deferred_detail::make_deferred_from_value(std::any{value}, T::datatype_id, node_storage);
 }
 
+template<datatypes::LiteralDatatype T>
+requires util::IsPrecisionVariant<typename T::cpp_type>
+[[nodiscard]] DeferredLiteral make_deferred_from_value(typename T::cpp_type::small_type const &value,
+                                                       storage::DynNodeStoragePtr node_storage = storage::default_node_storage) {
+    return make_deferred_from_value<T>(typename T::cpp_type{value}, node_storage);
+}
+template<datatypes::LiteralDatatype T>
+requires util::IsPrecisionVariant<typename T::cpp_type>
+[[nodiscard]] DeferredLiteral make_deferred_from_value(typename T::cpp_type::big_type value,
+                                                       storage::DynNodeStoragePtr node_storage = storage::default_node_storage) {
+    return make_deferred_from_value<T>(typename T::cpp_type{std::move(value)}, node_storage);
+}
+
 /**
  * @return the value and the datatype of lit, or the null-value if lit is the null-literal
  */

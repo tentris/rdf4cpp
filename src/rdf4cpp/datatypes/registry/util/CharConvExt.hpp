@@ -19,6 +19,7 @@
 #include <rdf4cpp/writer/BufWriter.hpp>
 #include <rdf4cpp/datatypes/registry/util/ConstexprString.hpp>
 #include <rdf4cpp/datatypes/registry/util/NumericUtil.hpp>
+#include <rdf4cpp/util/boost_int.hpp>
 
 namespace rdf4cpp::datatypes::registry::util {
 /**
@@ -55,6 +56,11 @@ bool to_chars_canonical(I const value, writer::BufWriterParts const writer) noex
 
     std::string_view const s{buf.data(), static_cast<std::string::size_type>(res.ptr - buf.data())};
     return writer::write_str(s, writer);
+}
+
+template<rdf4cpp::util::detail::BoostNumber I>
+bool to_chars_canonical(I const value, writer::BufWriterParts const writer) noexcept {
+    return writer::write_str(value.str(), writer);
 }
 
 /**
@@ -107,6 +113,47 @@ F from_chars(std::string_view s) {
     }
 
     return value;
+}
+
+template<rdf4cpp::util::detail::BoostNumber F, ConstexprString datatype>
+F from_chars(std::string_view s) {
+    // boost::multiprecision (cpp_int) string parsing:
+    //  - accepts "" and "-" as 0
+    //  - accepts a leading '-', but not '+'
+    //  - interprets a leading '0' as octal / "0x" as hex prefix
+    //  - rejects any other non-digit character
+    // => handle the sign ourselves, strip leading zeros and make sure boost only ever sees a string starting with [1-9].
+    bool negative = false;
+    if (!s.empty() && (s.front() == '+' || s.front() == '-')) {
+        negative = s.front() == '-';
+        s.remove_prefix(1);
+    }
+
+    auto const pos = s.find_first_not_of('0');
+    F ret;
+    if (pos == std::string_view::npos) {
+        if (s.empty()) [[unlikely]] {
+            throw InvalidNode{std::format("{} parsing error: expected at least one digit", datatype)};
+        }
+        ret = F{0}; // only zeros
+        return ret;
+    }
+    s.remove_prefix(pos);
+
+    if (s.front() < '1' || s.front() > '9') [[unlikely]] {
+        // e.g. "+-5", "0x5", "0-5"
+        throw InvalidNode{std::format("{} parsing error: found {}, invalid for datatype", datatype, s.front())};
+    }
+
+    try {
+        ret = F{s};
+        if (negative) {
+            ret.backend().negate();
+        }
+        return ret;
+    } catch (std::runtime_error const &e) {
+        throw InvalidNode{std::format("{} parsing error: {}", datatype, e.what())};
+    }
 }
 
 namespace detail  {

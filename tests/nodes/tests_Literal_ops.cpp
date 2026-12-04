@@ -191,7 +191,7 @@ TEST_CASE("Literal - numeric ops") {
     // binary stub tests
     GENERATE_BINOP_TESTCASE(Int, 1, +, Int, 5, Integer, 6);
     GENERATE_BINOP_TESTCASE(Int, 10, -, Int, 2, Integer, 8);
-    GENERATE_BINOP_TESTCASE(Int, 1, /, Int, 5, Decimal, datatypes::xsd::Decimal::cpp_type{"1.0"} / datatypes::xsd::Decimal::cpp_type{"5.0"});
+    GENERATE_BINOP_TESTCASE(Int, 1, /, Int, 5, Decimal, Decimal128{"1.0"} / Decimal128{"5.0"});
 
     auto const int_max = std::numeric_limits<datatypes::xsd::Int::cpp_type>::max();
     GENERATE_BINOP_TESTCASE(Int, int_max, *, Int, 2, Integer, static_cast<int64_t>(int_max) * 2);
@@ -576,6 +576,11 @@ TEST_SUITE("deferred numeric ops") {
     void check_make_typed_from_value(typename T::cpp_type const &value) {
         auto const expected = Literal::make_typed_from_value<T>(value);
         CHECK(Literal::make_typed_from_value(std::any{value}, expected.datatype()).order_eq(expected));
+    }
+    template<datatypes::LiteralDatatype T>
+    requires util::IsPrecisionVariant<typename T::cpp_type>
+    void check_make_typed_from_value(typename T::cpp_type::small_type const &value) {
+        check_make_typed_from_value<T>(typename T::cpp_type{value});
     }
 
     TEST_CASE("matches the eager ops") {

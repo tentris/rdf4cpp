@@ -356,6 +356,53 @@ TEST_CASE("arithmetic") {
         d /= Dec{2, 0};
         CHECK_EQ(d, Dec{25, 1});
     }
+    SUBCASE("DivUnderflowMode") {
+        using DivUnderflowMode = rdf4cpp::util::DivUnderflowMode;
+        SUBCASE("default is Round") {
+            CHECK(DecI{1, 0}.div_checked(DecI{3, 0}, 1000, RoundingMode::Floor) == DecI{1, 0}.div_checked<DivUnderflowMode::Round>(DecI{3, 0}, 1000, RoundingMode::Floor));
+            CHECK(Dec{2, 0}.div_checked(Dec{3, 0}, 1000, RoundingMode::Round) == Dec{2, 0}.div_checked<DivUnderflowMode::Round>(Dec{3, 0}, 1000, RoundingMode::Round));
+        }
+        SUBCASE("exact results are not affected") {
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{4, 0}, 1000) == DecI{25, 2});
+            CHECK(DecI{-1, 0}.div_checked<DivUnderflowMode::Error>(DecI{4, 0}, 1000) == DecI{-25, 2});
+            CHECK(DecI{6, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 1000) == DecI{2, 0});
+            // all digits of the exact result still fit
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{1024, 0}, 1000) == DecI{9765625, 10});
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Round>(DecI{1024, 0}, 1000) == DecI{9765625, 10});
+            CHECK(Dec{1, 0}.div_checked<DivUnderflowMode::Error>(Dec{1, 10}, 1000) == Dec{10000000000, 0});
+            CHECK(Dec{0, 0}.div_checked<DivUnderflowMode::Error>(Dec{3, 0}, 1000) == Dec{0, 0});
+        }
+        SUBCASE("max_scale_increase reached is not an underflow") {
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 2, RoundingMode::Floor) == DecI{33, 2});
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 2, RoundingMode::Ceil) == DecI{34, 2});
+            CHECK(DecI{-1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 0, RoundingMode::Floor) == DecI{-1, 0});
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 9, RoundingMode::Floor) == DecI{333333333, 9});
+            CHECK(Dec{"20000000000000000000000000000000000000"}.div_checked<DivUnderflowMode::Error>(Dec{"30000000000000000000000000000000000000"}, 20) == Dec{"0.66666666666666666666"});
+        }
+        SUBCASE("digits that do not fit") {
+            // Round: stop adding digits and round the last one
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Round>(DecI{3, 0}, 10, RoundingMode::Floor) == DecI{333333333, 9});
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Round>(DecI{1048576, 0}, 1000, RoundingMode::Floor) == DecI{953674316, 15});
+            CHECK(DecI{1, 0}.div_checked<DivUnderflowMode::Round>(DecI{1048576, 0}, 1000, RoundingMode::Ceil) == DecI{953674317, 15});
+            CHECK(DecI{-1, 0}.div_checked<DivUnderflowMode::Round>(DecI{3, 0}, 1000, RoundingMode::Trunc) == DecI{-333333333, 9});
+            // Error: fail instead
+            CHECK(!DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 10, RoundingMode::Floor).has_value());
+            CHECK(!DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 1000, RoundingMode::Floor).has_value());
+            CHECK(!DecI{-1, 0}.div_checked<DivUnderflowMode::Error>(DecI{3, 0}, 1000, RoundingMode::Trunc).has_value());
+            CHECK(!DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{-3, 0}, 1000, RoundingMode::Trunc).has_value());
+            // terminating, but too many digits
+            CHECK(!DecI{1, 0}.div_checked<DivUnderflowMode::Error>(DecI{1048576, 0}, 1000).has_value());
+            CHECK(!Dec{2, 0}.div_checked<DivUnderflowMode::Error>(Dec{3, 0}, 1000, RoundingMode::Round).has_value());
+            CHECK(!Dec{"20000000000000000000000000000000000000"}.div_checked<DivUnderflowMode::Error>(Dec{"30000000000000000000000000000000000000"}, 1000).has_value());
+            CHECK(!Dec{1, 0}.div_checked<DivUnderflowMode::Error>(Dec{1, 0} / Dec{3, 0}, 1000).has_value());
+        }
+        SUBCASE("overflow is still reported") {
+            CHECK(!DecI{std::numeric_limits<int32_t>::min(), 0}.div_checked<DivUnderflowMode::Error>(DecI{-1, 0}, 1000).has_value());
+            CHECK(!DecI{std::numeric_limits<int32_t>::min(), 0}.div_checked<DivUnderflowMode::Round>(DecI{-1, 0}, 1000).has_value());
+            CHECK(!Dec{"119098828422328462212181112601118874009"}.div_checked<DivUnderflowMode::Error>(Dec{7, 0}, 1, RoundingMode::Ceil).has_value());
+            CHECK(Dec{3, 0}.div_checked<DivUnderflowMode::Error>(Dec{0, 0}, 1000).error() == rdf4cpp::util::DecimalError::NotDefined);
+        }
+    }
     SUBCASE("precision") {
         CHECK(((Dec{1, 0} + Dec{2, 0} + Dec{3, 0}) / Dec{3, 0}) == Dec{2, 0});
     }

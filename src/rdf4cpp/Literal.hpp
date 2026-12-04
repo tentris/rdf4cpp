@@ -456,6 +456,20 @@ public:
                                                         node_storage);
     }
 
+    template<datatypes::LiteralDatatype T>
+    requires util::IsPrecisionVariant<typename T::cpp_type>
+    [[nodiscard]] static Literal make_typed_from_value(typename T::cpp_type::small_type const &compatible_value,
+                                                       storage::DynNodeStoragePtr node_storage = storage::default_node_storage) {
+        return make_typed_from_value<T>(typename T::cpp_type{compatible_value}, node_storage);
+    }
+
+    template<datatypes::LiteralDatatype T>
+    requires util::IsPrecisionVariant<typename T::cpp_type>
+    [[nodiscard]] static Literal make_typed_from_value(typename T::cpp_type::big_type compatible_value,
+                                                       storage::DynNodeStoragePtr node_storage = storage::default_node_storage) {
+        return make_typed_from_value<T>(typename T::cpp_type{std::move(compatible_value)}, node_storage);
+    }
+
     /**
      * Constructs a literal from a value and its datatype, both given at runtime.
      *

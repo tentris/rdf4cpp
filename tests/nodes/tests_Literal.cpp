@@ -218,7 +218,7 @@ TEST_CASE("Literal - casting") {
     SUBCASE("any -> str") {
         SUBCASE("decimal") {
             SUBCASE("integral") {
-                auto const lit1 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type{"001005.000"});
+                auto const lit1 = Literal::make_typed_from_value<Decimal>(Decimal::cpp_type::small_type{"001005.000"});
                 auto const lit2 = lit1.cast<String>();
 
                 CHECK_EQ(lit2.value<String>(), "1005");
@@ -1011,7 +1011,7 @@ TEST_CASE("Literal - misc functions") {
 }
 
 TEST_CASE("indirect casting precision") {
-    CHECK_EQ(Literal::make_typed_from_value<datatypes::xsd::Double>(2e-1) + Literal::make_typed_from_value<datatypes::xsd::Decimal>(datatypes::xsd::Decimal::cpp_type{"0.2"}), Literal::make_typed_from_value<datatypes::xsd::Double>(4e-1));
+    CHECK_EQ(Literal::make_typed_from_value<datatypes::xsd::Double>(2e-1) + Literal::make_typed_from_value<datatypes::xsd::Decimal>(datatypes::xsd::Decimal::cpp_type::small_type{"0.2"}), Literal::make_typed_from_value<datatypes::xsd::Double>(4e-1));
 }
 
 TEST_CASE("URI encoding") {
@@ -1723,7 +1723,7 @@ TEST_CASE("from_multiplicity") {
     constexpr uint64_t huge_val = std::numeric_limits<uint64_t>::max();
 
     check_from_multiplicity<xsd::Integer>(42, 42_xsd_integer, huge_val, Literal::make_typed_from_value<xsd::Integer>(huge_val));
-    check_from_multiplicity<xsd::Decimal>(42, "42.0"_xsd_decimal, huge_val, Literal::make_typed_from_value<xsd::Decimal>(xsd::Decimal::cpp_type{huge_val}));
+    check_from_multiplicity<xsd::Decimal>(42, "42.0"_xsd_decimal, huge_val, Literal::make_typed_from_value<xsd::Decimal>(xsd::Decimal::cpp_type::small_type{huge_val}));
     check_from_multiplicity<xsd::Float>(42, 42.0_xsd_float, huge_val, Literal{});
     check_from_multiplicity<xsd::Double>(42, 42.0_xsd_double, huge_val, Literal{});
     check_from_multiplicity<owl::Rational>(42, Literal::make_typed_from_value<owl::Rational>(42), huge_val, Literal::make_typed_from_value<owl::Rational>(huge_val));
