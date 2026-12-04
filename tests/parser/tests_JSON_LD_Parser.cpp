@@ -1876,6 +1876,98 @@ TEST_CASE("a node object wrapped in @set") {
     }
 }
 
+TEST_CASE("an array wrapped in @set as a value of a map container") {
+    // the expansion of {"@set": [...]} is the array. parse reads a value of a map container after the expansion of the whole node object
+    SUBCASE("in an index map") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@index"}}, "@id": "http://ex/s", "p": {"a": {"@set": [{"@id": "http://ex/o"}, "v"]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\" .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in an index map, as one of the values of an index") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@index"}}, "@id": "http://ex/s", "p": {"a": [{"@set": [{"@id": "http://ex/o"}]}, {"@id": "http://ex/o2"}]}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/p> <http://ex/o2> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in an id map with the key @none") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@id"}}, "@id": "http://ex/s", "p": {"@none": {"@set": [{"http://ex/q": "v"}]}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a type map with the key @none") {
+        jsonld_test_positive(R"({"@context": {"p": {"@id": "http://ex/p", "@container": "@type"}}, "@id": "http://ex/s", "p": {"@none": {"@set": [{"@id": "http://ex/o"}]}}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("an array in a nested @set") {
+    // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
+    SUBCASE("as the value of a property") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@set": {"@set": ["a", "b"]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> \"a\" .\n"
+                             "<http://ex/s> <http://ex/p> \"b\" .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@set": {"@set": [{"@id": "http://ex/o"}]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("at the top level") {
+        jsonld_test_positive(R"({"@set": {"@set": [{"@id": "http://ex/s", "http://ex/p": "v"}]}})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("an @context next to @set applies to the @set value") {
+    // step 13.4.12 of the expansion expands the @set value with the active context of step 9
+    SUBCASE("a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"q": "v"}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of node objects") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": [{"q": "v"}]}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with a term that the @context redefines") {
+        jsonld_test_positive(R"({"@context": {"q": "http://other/q"}, "@id": "http://ex/s", "http://ex/p": {"@context": {"q": "http://ex/v/q"}, "@set": {"q": "v"}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@language": "de"}, "@set": ["v", "w"]}})",
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n"
+                             "<http://ex/s> <http://ex/p> \"w\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with a nested node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"q": {"r": "v"}}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> _:b1 .\n"
+                             "_:b1 <http://ex/v/r> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with an index map") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"idx": {"@id": "http://ex/idx", "@container": "@index"}}, "@set": {"idx": {"a": {"http://ex/q": "v"}}}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/idx> _:b1 .\n"
+                             "_:b1 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that another term uses before its own definition") {
     SUBCASE("reverse term defined after the term that uses it") {
         jsonld_test_positive(R"({"@context": {"A": {"@id": "B"}, "B": {"@reverse": "http://ex/r"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}})",
@@ -1895,6 +1987,101 @@ TEST_CASE("a term with a keyword-like @reverse that another term uses before its
                          "<http://ex/s> <http://ex/v#B> <http://ex/o> .\n"
                          "<http://ex/s> <http://ex/z> \"z\" .\n",
                          "http://ex/doc");
+}
+
+TEST_CASE("a term with a keyword-like @id and other entries") {
+    // the term is ignored (14.2.2), so steps 19 to 27 do not check its other entries
+    SUBCASE("invalid @container") {
+        jsonld_test_positive(R"({"@context": {"t": {"@id": "@ignoreMe", "@container": "@bogus"}}, "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("unknown entry") {
+        jsonld_test_positive(R"({"@context": {"t": {"@id": "@ignoreMe", "@foo": 1}}, "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("protected term before it, map") {
+        jsonld_test_positive(R"({"@context": [{"@protected": true, "t": "http://ex/t"}, {"t": {"@id": "@ignoreMe"}}], "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("protected term before it, string") {
+        jsonld_test_positive(R"({"@context": [{"@protected": true, "t": "http://ex/t"}, {"t": "@ignoreMe"}], "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("another term uses it before its own definition") {
+        jsonld_test_positive(R"({"@context": {"@vocab": "http://ex/v#", "A": {"@id": "B"}, "B": {"@id": "@ignoreMe", "@container": "@bogus"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/v#B> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("broken json in another entry") {
+        jsonld_test_negative(R"({"@context": {"t": {"@id": "@ignoreMe", "x": [tru]}}, "@id": "http://ex/s", "http://ex/p": "v"})",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a compact IRI term whose prefix has a keyword-like value") {
+    // B is ignored, so B:x has no prefix term and maps to the IRI B:x (15.3). the order of the terms has no effect.
+    SUBCASE("@reverse, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@reverse, prefix before the term") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}, "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@id, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@id": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("string, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": "@ignoreMe"}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("string, prefix before the term") {
+        jsonld_test_positive(R"({"@context": {"B": "@ignoreMe", "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a term with a keyword-like value in a protected context is not protected") {
+    // the value of x has the form of a keyword, so x has no term definition and the next context may define it
+    SUBCASE("a string, then a definition") {
+        jsonld_test_positive(R"({"@context": [{"@protected": true, "x": "@ignoreMe"}, {"x": "http://ex/x"}], "@id": "http://ex/s", "x": "v"})",
+                             "<http://ex/s> <http://ex/x> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a @reverse, then null") {
+        jsonld_test_positive(R"({"@context": [{"@vocab": "http://ex/v#", "@protected": true, "x": {"@reverse": "@ignoreMe"}}, {"x": null}], "@id": "http://ex/s", "x": "v", "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a null context after a protected term with a keyword-like value") {
+    // the value of x has the form of a keyword, so x has no term definition and does not protect the context
+    SUBCASE("string") {
+        jsonld_test_positive(R"({"@context": {"@protected": true, "x": "@ignoreMe"}, "@id": "http://ex/s", "http://ex/p": {"@context": null, "@id": "http://ex/o"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@reverse") {
+        jsonld_test_positive(R"({"@context": {"@protected": true, "x": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "http://ex/p": {"@context": null, "@id": "http://ex/o"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a protected term with a definition still blocks the null context") {
+        jsonld_test_negative(R"({"@context": {"@protected": true, "x": "@ignoreMe", "y": "http://ex/y"}, "@id": "http://ex/s", "http://ex/p": {"@context": null, "@id": "http://ex/o"}})",
+                             "http://ex/doc");
+    }
 }
 
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
@@ -1955,6 +2142,36 @@ TEST_CASE("a reverse term that is needed by another term before its own definiti
     }
 }
 
+TEST_CASE("a long IRI in a reverse term of a context that has its own json parser") {
+    // a scoped context, a remote context and an imported context each have their own simdjson parser.
+    // the string buffer of this parser has space for only one copy of the strings in the context.
+    // a second read of a long value writes past the end of the buffer.
+    std::string const iri = "http://ex/" + std::string(200000, 'a');
+    std::string const reverse_term = R"({"r": {"@reverse": ")" + iri + R"("}})";
+    SUBCASE("@reverse in a scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": )" + reverse_term + R"(}}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@type in a reverse term of a scoped context") {
+        auto const r = parse_with_remote_documents(R"({"@context": {"t": {"@id": "http://ex/t", "@context": {"r": {"@type": ")" + iri + R"(", "@reverse": "http://ex/r"}}}}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@reverse in a remote context") {
+        std::map<std::string, std::string, std::less<>> const docs{{"http://ex/ctx.jsonld", R"({"@context": )" + reverse_term + "}"}};
+        auto const r = parse_with_remote_documents(R"({"@context": "http://ex/ctx.jsonld", "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", docs);
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+    SUBCASE("@reverse in an imported context") {
+        std::map<std::string, std::string, std::less<>> const docs{{"http://ex/imp.jsonld", R"({"@context": )" + reverse_term + "}"}};
+        auto const r = parse_with_remote_documents(R"({"@context": {"@version": 1.1, "@import": "http://ex/imp.jsonld"}, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc", docs);
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
+}
+
 TEST_CASE("a broken json atom is reported as broken json, not as a bare simdjson type error") {
     // simdjson on-demand only validates an atom (true, false, null) when it is read.
     // reading it with a type check gives INCORRECT_TYPE, which does not tell the user that the json is malformed.
@@ -2006,6 +2223,70 @@ TEST_CASE("a broken json atom is reported as broken json, not as a bare simdjson
     }
     SUBCASE("as null value") {
         check(R"({"@id": "http://ex/s", "http://ex/p": nul})");
+    }
+}
+
+TEST_CASE("broken json in the expansion is not reported as an invalid term definition") {
+    // the broken json is in a value of the node object, not in a term definition
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors.contains("broken json"));
+        CHECK_FALSE(r.errors.contains("term definition"));
+    };
+    SUBCASE("in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": @})");
+    }
+    SUBCASE("in a @list without an active property") {
+        check(R"([{"@id": "http://ex/s", "http://ex/p": "v"}, {"@list": [@]}])");
+    }
+    SUBCASE("in a keyword that is not used in a node object") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "@version": @})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": @}})");
+    }
+}
+
+TEST_CASE("a broken json atom in an unused value or a json literal is reported as broken json") {
+    // simdjson gives INCORRECT_TYPE for a broken atom, which does not tell the user that the json is malformed
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+        CHECK_FALSE(r.errors.contains("INCORRECT_TYPE"));
+    };
+    SUBCASE("null in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": nul})");
+    }
+    SUBCASE("true in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": tru})");
+    }
+    SUBCASE("false in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": fals})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": nul}})");
+    }
+    SUBCASE("in a reverse term definition") {
+        check(R"({"@context": {"r": {"@reverse": "http://ex/r", "@language": nul}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+}
+
+TEST_CASE("a @type array with an element that is no string is an invalid type value") {
+    SUBCASE("a number") {
+        auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "@type": ["http://ex/T", 1], "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "invalid type value\n");
+        CHECK(r.quad_count == 0);
+    }
+    SUBCASE("a broken atom") {
+        auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "@type": [nul], "http://ex/p": "v"})", "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK_FALSE(r.errors.contains("INCORRECT_TYPE"));
+        CHECK(r.quad_count == 0);
     }
 }
 
@@ -2067,6 +2348,153 @@ TEST_CASE("a token that starts no json value is broken json, even in an entry th
     }
     SUBCASE("after the document") {
         check(R"({"@id": "http://ex/s", "http://ex/p": "v"} @)");
+    }
+    SUBCASE("after the document, before a }") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v"} @ })");
+    }
+    SUBCASE("a second node object after the document") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v"} {"@id": "http://ex/t", "http://ex/p": "w"})");
+    }
+}
+
+TEST_CASE("a node object with an @id that expands to nothing and a graph container with many values") {
+    // all values of a graph container have the same path. a check of each value reads the whole container again,
+    // and the string buffer of simdjson has space for only a few reads of each value.
+    auto const doc = [](std::string_view container, std::string_view key_prefix) {
+        std::string d = std::format(R"({{"@context": {{"g": {{"@id": "http://ex/g", "@container": {}}}}}, "@id": "@x", "g": {{)", container);
+        std::string const value(1000, 'a');
+        for (size_t i = 0; i < 64; ++i) {
+            d += std::format(R"({}"{}{}": {{"http://ex/p": "{}"}})", i == 0 ? "" : ", ", key_prefix, i, value);
+        }
+        return d + "}}";
+    };
+    SUBCASE("graph index map") {
+        jsonld_test_positive(doc(R"(["@graph", "@index"])", "i"), "", "http://ex/doc");
+    }
+    SUBCASE("graph id map") {
+        jsonld_test_positive(doc(R"(["@graph", "@id"])", "http://ex/i"), "", "http://ex/doc");
+    }
+}
+
+TEST_CASE("a property key with a json escape") {
+    // the raw key of "http:\/\/ex\/p" keeps the escapes of the document, and simdjson finds a field by its raw key
+    SUBCASE("in a node object with an @id that expands to nothing") {
+        jsonld_test_positive(R"([{"@id": "@x", "http:\/\/ex\/p": "v"}, {"@id": "http://ex/s", "http://ex/q": "w"}])",
+                             "<http://ex/s> <http://ex/q> \"w\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http:\/\/ex\/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("an unused scalar entry of a node object at the depth limit of simdjson") {
+    // the node object is at the deepest level of the document that simdjson allows for an object.
+    // the entry "x" is dropped and is one level deeper, but a scalar has no nesting levels below it.
+    static constexpr size_t arrays = simdjson::DEFAULT_MAX_DEPTH - 3;
+    std::string const open(arrays, '['), close(arrays, ']');
+    auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "http://ex/p": )" + open + R"({"@id": "http://ex/o", "x": 1, "http://ex/q": "v"})" + close + "}", "http://ex/doc", {});
+    CHECK(r.errors == "");
+    CHECK(r.quads == "<http://ex/s> <http://ex/p> <http://ex/o> .\n<http://ex/o> <http://ex/q> \"v\" .\n");
+}
+
+TEST_CASE("an rdf:JSON literal of a string keeps the escapes of the document") {
+    // the lexical form of an rdf:JSON literal is json, so the quote, the backslash and the newline in the string stay escaped
+    SUBCASE("the value of a @json term") {
+        jsonld_test_positive(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": "a\"b\\c\nd"})",
+                             R"(<http://ex/s> <http://ex/j> "\"a\\\"b\\\\c\\nd\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .)" "\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a value object with @type @json") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/j": {"@value": "a\"b", "@type": "@json"}})",
+                             R"(<http://ex/s> <http://ex/j> "\"a\\\"b\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .)" "\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a token that starts no json value is broken json in a value that the parser reads") {
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("as a property value") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": @, "http://ex/q": "v"})");
+    }
+    SUBCASE("in an array value") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": [@, "v"]})");
+    }
+    SUBCASE("in a @list") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": {"@list": [@]}})");
+    }
+}
+
+TEST_CASE("broken json in a scalar without an active property is broken json") {
+    // the expansion drops such a scalar, so simdjson on-demand does not read it
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("a broken atom in a top-level array") {
+        check(R"([tru, {"@id": "http://ex/s", "http://ex/p": "v"}])");
+    }
+    SUBCASE("a token that starts no json value in a top-level array") {
+        check(R"([{"@id": "http://ex/s", "http://ex/p": "v"}, @])");
+    }
+    SUBCASE("a token that starts no json value in a @graph array") {
+        check(R"({"@id": "http://ex/s", "@graph": [@]})");
+    }
+}
+
+TEST_CASE("a number token that is no json number is broken json") {
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("as a property value") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": 1.2.3})");
+    }
+    SUBCASE("with a leading zero") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": 01})");
+    }
+    SUBCASE("in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": 1.2.3})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": 1.2.3}})");
+    }
+}
+
+TEST_CASE("broken json in @language or @direction next to @type in a term definition is broken json") {
+    // with @type, the steps 22 and 23 of the term definition do not read @language and @direction
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+    };
+    SUBCASE("a token that starts no json value in @language") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@language": @}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+    SUBCASE("a token that starts no json value in @direction") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@direction": @}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+    SUBCASE("a broken atom in @language") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@language": tru}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+    SUBCASE("a broken escape in @direction") {
+        check(R"({"@context": {"t": {"@id": "http://ex/t", "@type": "@id", "@direction": "e\qn"}}, "@id": "http://ex/s", "http://ex/p": "v"})");
     }
 }
 
