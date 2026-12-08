@@ -20,10 +20,34 @@ if grep -qE "^## v${NEW_VERSION//./\\.}( |$)" "$CHANGELOG"; then
     exit 1
 fi
 
+# A markdown file does not turn "#123" into a link.
+# The remote has the form git@github.com:owner/repo.git or https://github.com/owner/repo.git.
+repo_url=$(git -C "$REPO_DIR" remote get-url origin | sed -E 's#^git@github\.com:#https://github.com/#; s#\.git$##')
+if [[ $repo_url != https://github.com/* ]]; then
+    echo "Unable to derive the GitHub URL from the remote 'origin'." >&2
+    exit 1
+fi
+
 # Squash merges end with the pull request number.
 # Other commits, such as version bumps, are left out.
-# The entry keeps the title without the number.
-entries=$(git -C "$REPO_DIR" log --reverse --format='- %s' "$BASE_TAG..HEAD" | sed -nE 's/ \(#[0-9]+\)$//p')
+# The types that matter most to users come first.
+# The other types follow in alphabetical order.
+# Titles without a type come last.
+# Entries of the same type keep the order of the merges.
+entries=$(git -C "$REPO_DIR" log --reverse --format='%s' "$BASE_TAG..HEAD" | awk -v url="$repo_url" '
+    BEGIN {
+        count = split("feat enhancement fix perf security", first, " ")
+        for (i = 1; i <= count; i++) rank[first[i]] = i
+    }
+    match($0, / \(#[0-9]+\)$/) {
+        number = substr($0, RSTART + 3, RLENGTH - 4)
+        title = substr($0, 1, RSTART - 1)
+        type = match(title, /^[a-z]+(\([^)]*\))?: /) ? title : ""
+        sub(/[(:].*/, "", type)
+        position = type in rank ? rank[type] : (type != "" ? count + 1 : count + 2)
+        printf "%d\t%s\t%d\t- %s ([#%s](%s/pull/%s))\n", position, type, NR, title, number, url, number
+    }
+' | LC_ALL=C sort -t $'\t' -k1,1n -k2,2 -k3,3n | cut -f4-)
 
 # The list shows whether a pull request is missing from the section.
 left_out=$(git -C "$REPO_DIR" log --reverse --format='%h %s' "$BASE_TAG..HEAD" | grep -vE ' \(#[0-9]+\)$' || true)
