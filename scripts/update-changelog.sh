@@ -21,12 +21,7 @@ if grep -qE "^## v${NEW_VERSION//./\\.}( |$)" "$CHANGELOG"; then
 fi
 
 # A markdown file does not turn "#123" into a link.
-# The remote has the form git@github.com:owner/repo.git or https://github.com/owner/repo.git.
-repo_url=$(git -C "$REPO_DIR" remote get-url origin | sed -E 's#^git@github\.com:#https://github.com/#; s#\.git$##')
-if [[ $repo_url != https://github.com/* ]]; then
-    echo "Unable to derive the GitHub URL from the remote 'origin'." >&2
-    exit 1
-fi
+repo_url=https://github.com/tentris/rdf4cpp
 
 # Squash merges end with the pull request number.
 # Other commits, such as version bumps, are left out.
