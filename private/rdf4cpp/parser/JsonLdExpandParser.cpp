@@ -11,6 +11,21 @@ namespace rdf4cpp::parser::json_ld {
         }
         return token;
     }
+    /**
+     * The key of a field, escaped as in the document and unescaped.
+     * KeyPath needs the escaped key, because simdjson finds a field by its raw key.
+     * Everything else needs the unescaped key.
+     */
+    struct FieldKey {
+        std::string_view escaped;
+        std::string_view unescaped;
+    };
+    static FieldKey read_key(simdjson::simdjson_result<simdjson::ondemand::field> &f) {
+        // escaped_key has to be read first, unescaped_key consumes the key
+        std::string_view const escaped = f.escaped_key();
+        std::string_view const unescaped = f.unescaped_key();
+        return FieldKey{escaped, unescaped};
+    }
     std::expected<ExpandedValue, ExpandParser::error_type>
     ExpandParser::value_expansion(Context const &active_conext,
                                   IRIMapping const &active_property,
@@ -136,7 +151,8 @@ namespace rdf4cpp::parser::json_ld {
             if (v.get_string().get(s) != simdjson::SUCCESS) {
                 return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid string")};
             }
-            return StringifyResult{escape_string ? std::format("\"{}\"", s) : std::string{s}, datatypes::registry::xsd_string};
+            // the raw token keeps the escapes of the document, `get_string` checks them
+            return StringifyResult{escape_string ? std::string{trim_raw_token(v.raw_json_token())} : std::string{s}, datatypes::registry::xsd_string};
         }
         bool null = false;
         if (v.is_null().get(null) != simdjson::SUCCESS) {
@@ -269,7 +285,7 @@ namespace rdf4cpp::parser::json_ld {
             bool has_id = false;
             bool any_other = false;
             for (auto e : elem_object) {
-                auto x = context_parser.iri_expansion(*active_ctx, e.escaped_key(), false, true);
+                auto x = context_parser.iri_expansion(*active_ctx, e.unescaped_key(), false, true);
                 if (x.has_value() && x->is_keyword(keyword_value)) {
                     clear = false;
                     break;
@@ -336,13 +352,14 @@ namespace rdf4cpp::parser::json_ld {
         // 11
         std::optional<std::string> input_type = std::nullopt;
         {
-            std::vector<std::string> types{};
+            // unescaped key (for ordering) and escaped key (for looking up the field)
+            std::vector<std::pair<std::string, std::string>> types{};
             elem_object.reset();
             for (auto kv : elem_object) {
-                std::string_view k = kv.unescaped_key();
+                auto [k_escaped, k] = read_key(kv);
                 auto ex = context_parser.iri_expansion(*active_ctx, k, false, true);
                 if (ex.has_value() && ex->type == IRIMappingType::Keyword && ex->data == keyword_type) {
-                    types.emplace_back(k);
+                    types.emplace_back(k, k_escaped);
                 }
             }
             std::ranges::sort(types);
@@ -376,8 +393,8 @@ namespace rdf4cpp::parser::json_ld {
                 active_ctx = result_map.active_context;
                 return std::nullopt;
             };
-            for (std::string_view const k : types) {
-                auto [c, v] = try_get_field<simdjson::ondemand::value>(elem_object, k);
+            for (auto const &[k, k_escaped] : types) {
+                auto [c, v] = try_get_field<simdjson::ondemand::value>(elem_object, std::string_view{k_escaped});
                 if (c == simdjson::SUCCESS) {
                     if (v.is_string()) {
                         auto e = handle_type(v.get_string());
@@ -553,29 +570,54 @@ namespace rdf4cpp::parser::json_ld {
                         result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "set path not found?"));
                         return result;
                     }
+                    auto* active_ctx_storage = result_map.active_context;
+                    auto ctx_storage = std::move(result_map.context_storage);
                     if (el.type() == simdjson::ondemand::json_type::array) {
-                        result = static_cast<simdjson::ondemand::array>(el);
+                        result = ExpandedArray{
+                            .array = static_cast<simdjson::ondemand::array>(el),
+                        };
+                        auto& a = std::get<ExpandedArray>(*result);
+                        a.context_storage = std::move(ctx_storage);
+                        a.active_context = active_ctx_storage;
                         return result;
                     }
                     auto inner = expand_level({
-                        .active_context = p.active_context,
+                        .active_context = *active_ctx,
                         .active_property = p.active_property,
                         .element = el,
                         .base_iri = p.base_iri,
                         .from_map = p.from_map,
                     });
-                    // expanding the @set value moved the iterator into it. parse converts the element containing @set
-                    // to an object again, which requires the iterator to be at the start of that object.
-                    elem_object.reset();
                     // the paths of the inner entries are relative to the @set value, but parse looks them up
                     // in the element containing @set, so they need the path to the @set value as prefix.
                     // the paths inside next_level_pre_expanded are relative to the value their entry points to and stay as they are.
                     if (inner.has_value() && std::holds_alternative<ExpandedMap>(*inner)) {
-                        for (auto &entry : std::get<ExpandedMap>(*inner).entries) {
+                        // expanding the @set value moved the iterator into it. parse converts the element containing @set
+                        // to an object again, which requires the iterator to be at the start of that object.
+                        elem_object.reset();
+                        auto& map = std::get<ExpandedMap>(*inner);
+                        for (auto &entry : map.entries) {
                             if (!entry.path.keys.empty()) {
                                 entry.path.keys.insert(entry.path.keys.begin(), set->path.keys.begin(), set->path.keys.end());
                             }
                         }
+                        map.splice_contexts(ctx_storage);
+                        if (map.active_context == nullptr) {
+                            map.active_context = active_ctx_storage;
+                        }
+                    }
+                    if (inner.has_value() && std::holds_alternative<simdjson::ondemand::array>(*inner)) {
+                        result = ExpandedArray{
+                            .array = std::get<simdjson::ondemand::array>(*inner),
+                        };
+                        auto& a = std::get<ExpandedArray>(*result);
+                        a.context_storage = std::move(ctx_storage);
+                        a.active_context = active_ctx_storage;
+                        return result;
+                    }
+                    if (inner.has_value() && std::holds_alternative<ExpandedArray>(*inner)) {
+                        auto& ea = std::get<ExpandedArray>(*inner);
+                        ea.splice_contexts(ctx_storage);
                     }
                     result = std::move(inner);
                     return result;
@@ -614,7 +656,7 @@ namespace rdf4cpp::parser::json_ld {
 
         for (auto kv : p.elem_obj) {
             // 13.1
-            std::string_view k = kv.unescaped_key();
+            auto [k_escaped, k] = read_key(kv);
             simdjson::ondemand::value v = *kv.value();
             if (k == keyword_context) {
                 continue;
@@ -692,12 +734,12 @@ namespace rdf4cpp::parser::json_ld {
                 // 13.4.5
                 else if (expanded_property->data == keyword_graph) {
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.6
                 else if (expanded_property->data == keyword_included) { // NOLINT(*-branch-clone)
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.7
                 else if (expanded_property->data == keyword_value) {
@@ -707,7 +749,7 @@ namespace rdf4cpp::parser::json_ld {
                     }
                     if (p.input_type == keyword_json || v.is_scalar()) {
                         expanded_value.path = p.active_path;
-                        expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                        expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                         expanded_value.is_json_literal = p.input_type == keyword_json;
                     } else {
                         res = make_error(ParsingError::Type::BadSyntax, "invalid value object value");
@@ -721,7 +763,7 @@ namespace rdf4cpp::parser::json_ld {
                         return res;
                     }
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.9
                 else if (expanded_property->data == keyword_direction) {
@@ -743,7 +785,7 @@ namespace rdf4cpp::parser::json_ld {
                         return res;
                     }
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.11
                 else if (expanded_property->data == keyword_list) {
@@ -755,12 +797,12 @@ namespace rdf4cpp::parser::json_ld {
                         continue;
                     }
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.12
                 else if (expanded_property->data == keyword_set) {
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.13
                 else if (expanded_property->data == keyword_reverse) {
@@ -770,7 +812,7 @@ namespace rdf4cpp::parser::json_ld {
                         return res;
                     }
                     KeyPath path = p.active_path;
-                    path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                     res = expand_level_nested_recursive({
                         .result = p.result,
                         .elem_obj = v_obj,
@@ -797,7 +839,7 @@ namespace rdf4cpp::parser::json_ld {
                             return res;
                         }
                         KeyPath path = p.active_path;
-                        path.keys.emplace_back(std::in_place_type<std::string>, k);
+                        path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                         iter.push_index(path);
                         res = expand_level_nested_recursive({
                             .result = p.result,
@@ -837,13 +879,13 @@ namespace rdf4cpp::parser::json_ld {
             expanded_value.is_reverse = p.reverse;
             if (term_definition != nullptr && term_definition->type_mapping == keyword_json) {
                 expanded_value.path = p.active_path;
-                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 expanded_value.is_json_literal = true;
             }
             // 13.7
             else if (term_definition != nullptr && term_definition->has_container_mapping(ContainerMapping::Language) && v.type() == simdjson::ondemand::json_type::object) {
                 expanded_value.path = p.active_path;
-                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 expanded_value.language_map = p.active_ctx.base_direction;
                 if (term_definition != nullptr && term_definition->direction_mapping != BaseDirection::None) {
                     expanded_value.language_map = term_definition->direction_mapping;
@@ -864,7 +906,7 @@ namespace rdf4cpp::parser::json_ld {
 
                 // 13.8.3
                 for (auto kw : simdjson::ondemand::object{v}) {
-                    std::string_view index = kw.unescaped_key();
+                    auto [index_escaped, index] = read_key(kw);
                     auto w = *kw.value();
 
                     Context const *map_context = nullptr;
@@ -918,9 +960,9 @@ namespace rdf4cpp::parser::json_ld {
                             auto &ge = next_lvl->entries.emplace_back(IRIMapping{std::string{keyword_graph}, IRIMappingType::Keyword});
 
                             ex.path = p.active_path;
-                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
 
-                            ge.path.keys.emplace_back(std::in_place_type<std::string>, index);
+                            ge.path.keys.emplace_back(std::in_place_type<std::string>, index_escaped);
                             iter.push_index(ge.path);
                         } else {
                             auto nl = expand_level({
@@ -941,8 +983,8 @@ namespace rdf4cpp::parser::json_ld {
                             }
 
                             ex.path = p.active_path;
-                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k);
-                            ex.path.keys.emplace_back(std::in_place_type<std::string>, index);
+                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
+                            ex.path.keys.emplace_back(std::in_place_type<std::string>, index_escaped);
                             iter.push_index(ex.path);
                         }
                         auto has_keyword = [&](std::string_view kwo) {
@@ -1019,7 +1061,7 @@ namespace rdf4cpp::parser::json_ld {
             // 13.9
             else {
                 expanded_value.path = p.active_path;
-                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
             }
             // 13.10
             if (expanded_value.path.keys.empty() && expanded_value.keyword_values.empty()) {

@@ -933,7 +933,7 @@ namespace rdf4cpp::parser::json_ld {
                         auto const colon_pos = std::string_view(p.term.key).substr(1).find(':');
                         if (colon_pos != std::string_view::npos) {
                             auto prefix = std::string_view(p.term.key).substr(0, colon_pos + 1);
-                            auto other_term = p.active_context.try_find_term(prefix);
+                            auto* other_term = p.active_context.try_find_term(prefix);
                             if (other_term != nullptr) {
                                 res = parse_context_term({
                                     .local_context = p.local_context,
@@ -950,6 +950,11 @@ namespace rdf4cpp::parser::json_ld {
                                 if (res.has_value()) {
                                     return res;
                                 }
+                                if (other_term->ignored) {
+                                    other_term = nullptr;
+                                }
+                            }
+                            if (other_term != nullptr) {
                                 p.term.iri_mapping = other_term->iri_mapping;
                                 p.term.iri_mapping.data.append(std::string_view(p.term.key).substr(colon_pos + 2));
                             } else {

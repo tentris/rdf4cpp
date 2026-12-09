@@ -2120,3 +2120,143 @@ TEST_CASE("a long IRI in a reverse term of a context that has its own json parse
         CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
     }
 }
+
+TEST_CASE("a node object with an @id that expands to nothing and a graph container with many values") {
+    // all values of a graph container have the same path. a check of each value reads the whole container again,
+    // and the string buffer of simdjson has space for only a few reads of each value.
+    auto const doc = [](std::string_view container, std::string_view key_prefix) {
+        std::string d = std::format(R"({{"@context": {{"g": {{"@id": "http://ex/g", "@container": {}}}}}, "@id": "@x", "g": {{)", container);
+        std::string const value(1000, 'a');
+        for (size_t i = 0; i < 64; ++i) {
+            d += std::format(R"({}"{}{}": {{"http://ex/p": "{}"}})", i == 0 ? "" : ", ", key_prefix, i, value);
+        }
+        return d + "}}";
+    };
+    SUBCASE("graph index map") {
+        jsonld_test_positive(doc(R"(["@graph", "@index"])", "i"), "", "http://ex/doc");
+    }
+    SUBCASE("graph id map") {
+        jsonld_test_positive(doc(R"(["@graph", "@id"])", "http://ex/i"), "", "http://ex/doc");
+    }
+}
+
+TEST_CASE("an array in a nested @set") {
+    // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
+    SUBCASE("as the value of a property") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@set": {"@set": ["a", "b"]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> \"a\" .\n"
+                             "<http://ex/s> <http://ex/p> \"b\" .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@set": {"@set": [{"@id": "http://ex/o"}]}}, "http://ex/z": "z"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/s> <http://ex/z> \"z\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("at the top level") {
+        jsonld_test_positive(R"({"@set": {"@set": [{"@id": "http://ex/s", "http://ex/p": "v"}]}})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a property key with a json escape") {
+    // the raw key of "http:\/\/ex\/p" keeps the escapes of the document, and simdjson finds a field by its raw key
+    SUBCASE("in a node object with an @id that expands to nothing") {
+        jsonld_test_positive(R"([{"@id": "@x", "http:\/\/ex\/p": "v"}, {"@id": "http://ex/s", "http://ex/q": "w"}])",
+                             "<http://ex/s> <http://ex/q> \"w\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http:\/\/ex\/p": "v"})",
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("an @context next to @set applies to the @set value") {
+    // step 13.4.12 of the expansion expands the @set value with the active context of step 9
+    SUBCASE("a node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"q": "v"}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of node objects") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": [{"q": "v"}]}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with a term that the @context redefines") {
+        jsonld_test_positive(R"({"@context": {"q": "http://other/q"}, "@id": "http://ex/s", "http://ex/p": {"@context": {"q": "http://ex/v/q"}, "@set": {"q": "v"}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@language": "de"}, "@set": ["v", "w"]}})",
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n"
+                             "<http://ex/s> <http://ex/p> \"w\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with a nested node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"q": {"r": "v"}}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> _:b1 .\n"
+                             "_:b1 <http://ex/v/r> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object with an index map") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"idx": {"@id": "http://ex/idx", "@container": "@index"}}, "@set": {"idx": {"a": {"http://ex/q": "v"}}}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/idx> _:b1 .\n"
+                             "_:b1 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a compact IRI term whose prefix has a keyword-like value") {
+    // B is ignored, so B:x has no prefix term and maps to the IRI B:x (15.3). the order of the terms has no effect.
+    SUBCASE("@reverse, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@reverse, prefix before the term") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}, "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("@id, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@id": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("string, prefix after the term") {
+        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": "@ignoreMe"}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("string, prefix before the term") {
+        jsonld_test_positive(R"({"@context": {"B": "@ignoreMe", "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                             "<http://ex/s> <B:x> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("an rdf:JSON literal of a string keeps the escapes of the document") {
+    // the lexical form of an rdf:JSON literal is json, so the quote, the backslash and the newline in the string stay escaped
+    SUBCASE("the value of a @json term") {
+        jsonld_test_positive(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": "a\"b\\c\nd"})",
+                             R"(<http://ex/s> <http://ex/j> "\"a\\\"b\\\\c\\nd\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .)" "\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a value object with @type @json") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/j": {"@value": "a\"b", "@type": "@json"}})",
+                             R"(<http://ex/s> <http://ex/j> "\"a\\\"b\""^^<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON> .)" "\n",
+                             "http://ex/doc");
+    }
+}
