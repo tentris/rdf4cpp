@@ -1,0 +1,40 @@
+name: Check PR title
+
+on:
+  pull_request:
+    # The changelog is built from the PRs merged into develop.
+    branches: [ develop ]
+    # "edited" covers title changes.
+    # "synchronize" attaches the result to every new head commit.
+    types: [ opened, edited, reopened, synchronize ]
+
+concurrency:
+  group: pr-title-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: { }
+
+jobs:
+  check_pr_title:
+    runs-on: ubuntu-24.04
+    name: Check PR title convention
+    steps:
+      - name: Check the title pattern
+        env:
+          # The title is untrusted input.
+          # The environment keeps it out of the script text.
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          # Keep the list in sync with .github/pull_request_template.md.
+          TYPES: feat|enhancement|fix|perf|security|refactor|build|bump|integrate|doc
+        run: |
+          pattern="^(${TYPES}): [^[:space:]]"
+          if [[ $PR_TITLE =~ $pattern ]]; then
+            echo "Title OK: $PR_TITLE"
+            exit 0
+          fi
+          echo "::error title=Invalid PR title::The title must follow 'type: title'. The job log lists the allowed types."
+          echo "Got:      $PR_TITLE"
+          echo "Expected: type: title"
+          echo "Types:    ${TYPES//|/, }"
+          echo "Example:  fix: crash on parsing"
+          exit 1

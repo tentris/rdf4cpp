@@ -126,3 +126,6 @@ environment_run.sh.env
 /CMakeUserPresets.json
 
 .cache/
+
+# The Makefile in the root is written by hand.
+!/Makefile

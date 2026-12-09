@@ -6,8 +6,51 @@ concurrency:
   group: publish-release-${{ github.workflow }}-${{ github.ref }}
 
 jobs:
+  # Runs before the release.
+  # A version without a changelog section is not released.
+  release-notes:
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    name: Reads the release notes of the current version from CHANGELOG.md
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.notes.outputs.version }}
+      notes: ${{ steps.notes.outputs.notes }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Read the release notes from CHANGELOG.md
+        id: notes
+        run: |
+          version=$(make -s print-version)
+          if [[ -z "$version" ]]; then
+            echo "Unable to read the version from CMakeLists.txt"
+            exit 1
+          fi
+          # A section ends at the heading of the next version.
+          awk -v heading="## v$version" '
+            $0 == heading || index($0, heading " ") == 1 { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > release-notes.md || {
+            echo "::error::CHANGELOG.md has no section for v$version. Run 'make version-bump' to add it."
+            exit 1
+          }
+          # A random delimiter cannot show up as a line of the notes.
+          delimiter=$(openssl rand -hex 16)
+          {
+            echo "version=$version"
+            echo "notes<<$delimiter"
+            cat release-notes.md
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
   publish-conan-branch-package:
     if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    needs: release-notes
     uses: dice-group/cpp-conan-release-reusable-workflow/.github/workflows/publish-release.yml@v2.1.1
     with:
       public_artifactory: true
@@ -19,3 +62,19 @@ jobs:
       CONAN_CICD_USERNAME: ${{ secrets.CONAN_CICD_USERNAME }}
       CONAN_CICD_PASSWORD: ${{ secrets.CONAN_CICD_PASSWORD }}
       CONAN_CICD_ENDPOINT: ${{ secrets.CONAN_CICD_ENDPOINT }}
+
+  # The reusable workflow creates the release without a text.
+  set-release-notes:
+    name: Writes the release notes into the github release
+    needs: [ release-notes, publish-conan-branch-package ]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Set the text of the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.release-notes.outputs.version }}
+          NOTES: ${{ needs.release-notes.outputs.notes }}
+        run: gh release edit "v$VERSION" --notes-file - <<< "$NOTES"
