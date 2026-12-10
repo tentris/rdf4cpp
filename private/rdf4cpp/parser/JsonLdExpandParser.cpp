@@ -70,7 +70,8 @@ namespace rdf4cpp::parser::json_ld {
                 return TypedLiteralMapping{std::move(r.value), std::string(r.datatype)};
             });
         }
-        return value;
+        // json_type::unknown: no json value starts with this character
+        return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value (unknown token)")};
     }
     std::expected<ExpandedValue, ExpandParser::error_type> ExpandParser::value_expansion(Context const &active_conext,
                                                                                             IRIMapping const &active_property,
@@ -115,6 +116,9 @@ namespace rdf4cpp::parser::json_ld {
         }
         if (t == simdjson::ondemand::json_type::number) {
             auto str = trim_raw_token(v.raw_json_token());
+            if (!ContextParser::is_json_number(str)) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid number (broken atom)")};
+            }
             auto d = datatypes::registry::util::from_chars<double, "">(str);
             if (std::isinf(d)) {
                 // JSON has no infinity, from_chars maps overflow to it (xsd semantics)
@@ -231,6 +235,11 @@ namespace rdf4cpp::parser::json_ld {
         // 4
         if (!p.element_obj.has_value() && p.element.is_scalar()) {
             if (p.active_property.type == IRIMappingType::None || p.active_property.is_keyword(keyword_graph)) {
+                // the parser drops the scalar, so simdjson on-demand never checks it
+                if (auto err = ContextParser::json_validation_result_to_error(context_parser.validate_json(p.element), ParsingError::Type::BadSyntax, "free floating scalar (broken json):"); err.has_value()) {
+                    result = std::unexpected(std::move(*err));
+                    return result;
+                }
                 result = Null{};
                 return result;
             }
@@ -573,10 +582,9 @@ namespace rdf4cpp::parser::json_ld {
                     auto* active_ctx_storage = result_map.active_context;
                     auto ctx_storage = std::move(result_map.context_storage);
                     if (el.type() == simdjson::ondemand::json_type::array) {
-                        result = ExpandedArray{
-                            .array = static_cast<simdjson::ondemand::array>(el),
-                        };
+                        result = ExpandedArray{};
                         auto& a = std::get<ExpandedArray>(*result);
+                        a.array = static_cast<simdjson::ondemand::array>(el);
                         a.context_storage = std::move(ctx_storage);
                         a.active_context = active_ctx_storage;
                         return result;
@@ -586,7 +594,7 @@ namespace rdf4cpp::parser::json_ld {
                         .active_property = p.active_property,
                         .element = el,
                         .base_iri = p.base_iri,
-                        .from_map = p.from_map,
+                        .from_map = false,
                     });
                     // the paths of the inner entries are relative to the @set value, but parse looks them up
                     // in the element containing @set, so they need the path to the @set value as prefix.
@@ -607,10 +615,9 @@ namespace rdf4cpp::parser::json_ld {
                         }
                     }
                     if (inner.has_value() && std::holds_alternative<simdjson::ondemand::array>(*inner)) {
-                        result = ExpandedArray{
-                            .array = std::get<simdjson::ondemand::array>(*inner),
-                        };
+                        result = ExpandedArray{};
                         auto& a = std::get<ExpandedArray>(*result);
+                        a.array = std::get<simdjson::ondemand::array>(*inner);
                         a.context_storage = std::move(ctx_storage);
                         a.active_context = active_ctx_storage;
                         return result;

@@ -102,8 +102,15 @@ namespace rdf4cpp::parser {
             std::expected<Context, error_type> parse_local_context(simdjson::padded_string_view json, params::ParseContextParams p);
 
             /**
+             * Checks that `token` is a json number: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
+             * The check ignores the json whitespace that raw_json_token appends to `token`.
+             */
+            static bool is_json_number(std::string_view token);
+            /**
              * Iterates over all arrays, objects and strings in `value`, so that simdjson checks their syntax.
              * Numbers are not parsed.
+             * The depth is only limited by stack_limiter. In debug builds (SIMDJSON_DEVELOPMENT_CHECKS), simdjson asserts
+             * when it opens an object or array at simdjson::DEFAULT_MAX_DEPTH or deeper; that is not checked here.
              */
             simdjson::error_code validate_json(simdjson::ondemand::value value);
             /**
