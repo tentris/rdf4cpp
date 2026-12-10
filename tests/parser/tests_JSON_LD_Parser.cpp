@@ -1513,7 +1513,7 @@ static constexpr bool simdjson_asserts_depth_limit = true;
 static constexpr bool simdjson_asserts_depth_limit = false;
 #endif
 
-TEST_CASE("a remote context nested too deep is an error" * doctest::skip(simdjson_asserts_depth_limit)) {
+TEST_CASE("a remote context nested too deep is an error") {
     // deep enough to overflow the stack if the check of the body had no depth bound
     static constexpr size_t depth = 1'000'000;
     std::map<std::string, std::string, std::less<>> const docs{{"http://ex/deep.jsonld", std::format(R"({{"@context": {{}}, "x": {}{}}})", std::string(depth, '['), std::string(depth, ']'))}};
@@ -2516,13 +2516,21 @@ TEST_CASE("an unused scalar entry of a node object at the depth limit of simdjso
     CHECK(r.quads == "<http://ex/s> <http://ex/p> <http://ex/o> .\n<http://ex/o> <http://ex/q> \"v\" .\n");
 }
 
-TEST_CASE("an unused entry of a node object nested deeper than the depth limit of simdjson" * doctest::skip(simdjson_asserts_depth_limit)) {
+TEST_CASE("an unused entry of a node object nested deeper than the depth limit of simdjson") {
+    // with the development checks, simdjson asserts when it opens an array at its depth limit, so the parser stops there with a stack limit error.
     // without the development checks, the depth is only limited by stack_space_limit
     static constexpr size_t arrays = simdjson::DEFAULT_MAX_DEPTH + 10;
     std::string const open(arrays, '['), close(arrays, ']');
     auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "x": )" + open + close + R"(, "http://ex/p": "v"})", "http://ex/doc", {});
-    CHECK(r.errors == "");
-    CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    CAPTURE(r.errors);
+    if constexpr (simdjson_asserts_depth_limit) {
+        CHECK(r.errors.starts_with("stack limit"));
+        CHECK(r.error_type == ParsingError::Type::LimitExceeded);
+        CHECK(r.quad_count == 0);
+    } else {
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
 }
 
 TEST_CASE("a term with a keyword-like value in a protected context is not protected") {
