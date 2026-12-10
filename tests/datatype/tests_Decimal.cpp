@@ -618,6 +618,19 @@ TEST_CASE("PrecisionVariant") {
             }
         }
 
+        SUBCASE("same rule below and above the limit of small") {
+            // the cast keeps the shortest text that round-trips or the exact binary value.
+            // 1e38 fits into small and 1e39 does not fit, but the cast uses the same rule for the two values.
+            auto const below = Literal::make_typed_from_value<Dbl>(1e38).cast<D>();
+            auto const above = Literal::make_typed_from_value<Dbl>(1e39).cast<D>();
+            REQUIRE(below.datatype_eq<D>());
+            REQUIRE(above.datatype_eq<D>());
+            INFO("1e38 gives " << below.lexical_form() << ", 1e39 gives " << above.lexical_form());
+            bool const below_is_shortest = below == Literal::make_typed<D>("100000000000000000000000000000000000000");
+            bool const above_is_shortest = above == Literal::make_typed<D>("1000000000000000000000000000000000000000");
+            CHECK(below_is_shortest == above_is_shortest);
+        }
+
         SUBCASE("not representable") {
             CHECK(Literal::make_typed_from_value<Dbl>(std::numeric_limits<double>::infinity()).cast<D>().null());
             CHECK(Literal::make_typed_from_value<Dbl>(-std::numeric_limits<double>::infinity()).cast<D>().null());
