@@ -1897,11 +1897,12 @@ TEST_CASE("a reverse term that another term uses before its own definition") {
 }
 
 TEST_CASE("a term with a keyword-like @reverse that another term uses before its own definition") {
-    // B is ignored (13.4), so A's @id "B" expands with @vocab
-    jsonld_test_positive(R"({"@context": {"@vocab": "http://ex/v#", "A": {"@id": "B"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}, "http://ex/z": "z"})",
-                         "<http://ex/s> <http://ex/v#B> <http://ex/o> .\n"
-                         "<http://ex/s> <http://ex/z> \"z\" .\n",
-                         "http://ex/doc");
+    // B's definition returns at 13.4 without being finished, so A's use of B is a cyclic IRI mapping
+    auto r = parse_with_remote_documents(R"({"@context": {"@vocab": "http://ex/v#", "A": {"@id": "B"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "A": {"@id": "http://ex/o"}, "http://ex/z": "z"})",
+                                         "http://ex/doc", {});
+    CHECK(r.quad_count == 0);
+    CHECK(r.errors == "cyclic IRI mapping\n");
+    CHECK(r.error_type == ParsingError::Type::BadSyntax);
 }
 
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
@@ -2492,11 +2493,14 @@ TEST_CASE("the @set value of an index map entry is not expanded from a map") {
 }
 
 TEST_CASE("a compact IRI term whose prefix has a keyword-like value") {
-    // B is ignored, so B:x has no prefix term and maps to the IRI B:x (15.3). the order of the terms has no effect.
+    // B is ignored, so B:x has no prefix term and maps to the IRI B:x (15.3).
     SUBCASE("@reverse, prefix after the term") {
-        jsonld_test_positive(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
-                             "<http://ex/s> <B:x> <http://ex/o> .\n",
-                             "http://ex/doc");
+        // B's definition returns at 13.4 without being finished, so visiting B again is a cyclic IRI mapping
+        auto r = parse_with_remote_documents(R"({"@context": {"B:x": {"@type": "@id"}, "B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",
+                                             "http://ex/doc", {});
+        CHECK(r.quad_count == 0);
+        CHECK(r.errors == "cyclic IRI mapping\n");
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
     }
     SUBCASE("@reverse, prefix before the term") {
         jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}, "B:x": {"@type": "@id"}}, "@id": "http://ex/s", "B:x": "http://ex/o"})",

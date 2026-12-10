@@ -269,6 +269,13 @@ namespace rdf4cpp::parser {
             }
             co_return;
         }
+        // simdjson on-demand reads only what is accessed, so the rest of a top level object needs to be iterated
+        // for the iterator to reach the end of the document (checked with at_end).
+        // a value can only be converted to an object while the iterator is at its start, so this happens before the expansion.
+        std::optional<simdjson::ondemand::object> top_level_obj;
+        if (p.is_top_level && p.element.type() == simdjson::ondemand::json_type::object) {
+            top_level_obj = static_cast<simdjson::ondemand::object>(p.element);
+        }
         auto expanded = expand_parser_.expand_level({
             .active_context = p.active_ctx,
             .active_property = p.active_property,
@@ -276,12 +283,18 @@ namespace rdf4cpp::parser {
             .base_iri = p.base_iri,
             .assume_no_scalar = p.is_top_level,
             .is_json_literal = p.is_json_literal,
+            .element_obj = top_level_obj,
         });
         if (!expanded.has_value()) {
             co_yield fail(expanded.error());
             co_return;
         }
         co_yield std::ranges::elements_of(parse(p, *expanded));
+        if (top_level_obj.has_value() && !failed_) {
+            top_level_obj->reset();
+            for (const auto _ : *top_level_obj) {
+            }
+        }
     }
     IStreamQuadIterator::ImplJsonLd::result_generator IStreamQuadIterator::ImplJsonLd::parse(params::ParseParams p, json_ld::ExpandedLevel &expanded) {
         if (std::holds_alternative<json_ld::Null>(expanded)) {
@@ -810,6 +823,10 @@ namespace rdf4cpp::parser {
                 .active_property = {},
                 .is_top_level = true,
             }));
+            // an earlier error ends the parse early, so the document is not at its end
+            if (!failed_ && !doc.at_end()) {
+                error = json_ld::make_error(ParsingError::Type::BadSyntax, "parser not at the end");
+            }
         } catch (simdjson::simdjson_error const &e) {
             error = json_ld::make_error(ParsingError::Type::BadSyntax, e.what());
         } catch (InvalidNode const &e) {
