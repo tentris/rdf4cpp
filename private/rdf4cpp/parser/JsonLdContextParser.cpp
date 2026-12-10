@@ -855,9 +855,9 @@ namespace rdf4cpp::parser::json_ld {
                     }
 
                     if (looks_like_keyword(v) && !is_keyword(v)) {
-                        // 13.4, a value with the form of a keyword leaves the term without a definition
+                        // 13.4, a value with the form of a keyword leaves the term without a definition.
+                        // defined is not set to true, so another visit of the term is a cyclic IRI mapping (1)
                         p.term.ignored = true;
-                        p.term.parse_state = ParseState::Done;
                         res = finish_object(ob);
                         return res;
                     }
