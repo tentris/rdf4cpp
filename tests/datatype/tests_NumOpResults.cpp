@@ -65,6 +65,30 @@ TEST_SUITE("numeric op results") {
         }
     }
 
+    TEST_CASE("decimal multiplication with underflow gives zero") {
+        // https://www.w3.org/TR/xpath-functions-31/#op.numeric
+        // "On underflow, 0.0 must be returned."
+        // the exponent is a uint32_t, so the smallest positive decimal is 10^-(2^32 - 1).
+        // each comparison has a second pair of parentheses, so that doctest does not print an operand with 2^31 digits.
+        using S = Decimal::cpp_type::small_type;
+        uint32_t const half = uint32_t{1} << 31;
+        uint32_t const emax = std::numeric_limits<uint32_t>::max();
+        Decimal::cpp_type const zero{S{0}};
+        Decimal::cpp_type const tiny{S{1, half}};  // 0.1 squared 31 times
+        Decimal::cpp_type const smallest{S{1, emax}};
+
+        // the exact product 10^-(2^32) is not 0, but it is smaller than the smallest positive decimal
+        auto const product = Decimal::mul(tiny, tiny);
+        CHECK_FALSE((product == std::unexpected(DynamicError::OverOrUnderFlow)));
+        CHECK((product == zero));
+        CHECK((Decimal::mul(Decimal::neg(tiny).value(), tiny) == zero));
+        CHECK((Decimal::mul(smallest, smallest) == zero));
+
+        // the exact product is the smallest positive decimal
+        CHECK((Decimal::mul(tiny, Decimal::cpp_type{S{1, half - 1}}) == smallest));
+        CHECK((Decimal::mul(Decimal::cpp_type{S{2, half}}, Decimal::cpp_type{S{5, half}}) == smallest));
+    }
+
     // checking for required IEEE conformance, realistically all compilers will fulfill this
     TEST_CASE("floating") {
         Float::cpp_type const zero{0.f};
