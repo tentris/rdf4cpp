@@ -530,6 +530,26 @@ TEST_CASE("PrecisionVariant") {
             CHECK(is_small(max_p1 - one));
             CHECK(Literal::make_typed_from_value<D>(Big{"4.2"}).compare(Literal::make_typed_from_value<D>(Small{"4.2"})) == std::partial_ordering::equivalent);
         }
+
+        SUBCASE("comparison with an arithmetic value that is not an int") {
+            // the comparison gives the right result, or it does not compile
+            auto const less_or_not_comparable = [](auto const &lhs, auto const &rhs) {
+                if constexpr (requires { { lhs < rhs } -> std::convertible_to<bool>; }) {
+                    return static_cast<bool>(lhs < rhs);
+                } else {
+                    return true;
+                }
+            };
+            auto const unequal_or_not_comparable = [](auto const &lhs, auto const &rhs) {
+                if constexpr (requires { { lhs == rhs } -> std::convertible_to<bool>; }) {
+                    return !static_cast<bool>(lhs == rhs);
+                } else {
+                    return true;
+                }
+            };
+            CHECK(less_or_not_comparable(D::cpp_type{Small{"0.25"}}, 0.5));
+            CHECK(unequal_or_not_comparable(D::cpp_type{Small{"705032704"}}, 5'000'000'000LL));
+        }
     }
 
     SUBCASE("to float/double") {
