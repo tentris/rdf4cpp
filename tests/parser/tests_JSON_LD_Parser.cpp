@@ -2293,6 +2293,18 @@ TEST_CASE("an @context next to @set applies to the @set value") {
                              "_:b1 <http://ex/q> \"v\" .\n",
                              "http://ex/doc");
     }
+    SUBCASE("a nested @set with an array of strings") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@language": "de"}, "@set": {"@set": ["v", "w"]}}})",
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n"
+                             "<http://ex/s> <http://ex/p> \"w\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a nested @set with an array of node objects") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"@set": [{"q": "v"}]}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
 }
 
 TEST_CASE("the @set value of an index map entry is not expanded from a map") {
