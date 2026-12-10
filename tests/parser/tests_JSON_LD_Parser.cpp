@@ -1905,6 +1905,27 @@ TEST_CASE("a term with a keyword-like @reverse that another term uses before its
     CHECK(r.error_type == ParsingError::Type::BadSyntax);
 }
 
+TEST_CASE("a term with a keyword-like @reverse value does not break a later context") {
+    // B has no term definition. Each context definition gets its own map `defined` (5.12),
+    // so a later context does not visit B again and B is no cyclic IRI mapping there.
+    SUBCASE("the next context of a context array") {
+        jsonld_test_positive(R"({"@context": [{"B": {"@reverse": "@ignoreMe"}}, {"C": "http://ex/c"}], "@id": "http://ex/s", "C": "v"})",
+                             "<http://ex/s> <http://ex/c> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("the context of a nested node object") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "http://ex/p": {"@context": {"C": "http://ex/c"}, "@id": "http://ex/o", "C": "v"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/o> <http://ex/c> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("the scoped context of a term in the same context") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}, "C": {"@id": "http://ex/c", "@context": {}}}, "@id": "http://ex/s", "C": "v"})",
+                             "<http://ex/s> <http://ex/c> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
     // the definition of the reverse term has to be iterated to its end, the iterator is shared with the definition that needs it
     SUBCASE("in @reverse") {
