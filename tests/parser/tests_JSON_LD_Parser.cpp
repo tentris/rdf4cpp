@@ -2329,6 +2329,24 @@ TEST_CASE("a property key with a json escape") {
     }
 }
 
+TEST_CASE("an @context key with a json escape") {
+    // the first character of the key is the json escape of "@". simdjson finds a field by its raw key, which keeps the escape.
+    SUBCASE("in a node object") {
+        jsonld_test_positive(R"({"\u0040context": {"@vocab": "http://ex/v/"}, "@id": "http://ex/s", "q": "v"})",
+                             "<http://ex/s> <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a nested node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"\u0040context": {"@vocab": "http://ex/v/"}, "@id": "http://ex/o", "q": "v"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/o> <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with an invalid local context") {
+        jsonld_test_negative(R"({"\u0040context": 5, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc");
+    }
+}
+
 TEST_CASE("an @context next to @set applies to the @set value") {
     // step 13.4.12 of the expansion expands the @set value with the active context of step 9
     SUBCASE("a node object") {
