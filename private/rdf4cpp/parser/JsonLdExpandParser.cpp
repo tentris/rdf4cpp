@@ -11,6 +11,21 @@ namespace rdf4cpp::parser::json_ld {
         }
         return token;
     }
+    /**
+     * The key of a field, escaped as in the document and unescaped.
+     * KeyPath needs the escaped key, because simdjson finds a field by its raw key.
+     * Everything else needs the unescaped key.
+     */
+    struct FieldKey {
+        std::string_view escaped;
+        std::string_view unescaped;
+    };
+    static FieldKey read_key(simdjson::simdjson_result<simdjson::ondemand::field> &f) {
+        // escaped_key has to be read first, unescaped_key consumes the key
+        std::string_view const escaped = f.escaped_key();
+        std::string_view const unescaped = f.unescaped_key();
+        return FieldKey{escaped, unescaped};
+    }
     std::expected<ExpandedValue, ExpandParser::error_type>
     ExpandParser::value_expansion(Context const &active_conext,
                                   IRIMapping const &active_property,
@@ -28,7 +43,9 @@ namespace rdf4cpp::parser::json_ld {
         }
         // 4
         if (active_term != nullptr && active_term->type_mapping.has_value() && *active_term->type_mapping == keyword_json) {
-            return to_json_literal(value);
+            return to_json_literal(value).transform([](TypedLiteralMapping &&m) -> ExpandedValue {
+                return std::move(m);
+            });
         }
         // the string_view overload covers the remaining steps for a string
         if (value.is_string()) {
@@ -42,17 +59,19 @@ namespace rdf4cpp::parser::json_ld {
             if (t != simdjson::ondemand::json_type::number && t != simdjson::ondemand::json_type::boolean) {
                 return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid type for literal")};
             }
-            return TypedLiteralMapping{stringify(value, true, std::string_view(*active_term->type_mapping) == datatypes::registry::xsd_double).value, *active_term->type_mapping};
+            return stringify(value, true, std::string_view(*active_term->type_mapping) == datatypes::registry::xsd_double).transform([&](StringifyResult &&r) -> ExpandedValue {
+                return TypedLiteralMapping{std::move(r.value), *active_term->type_mapping};
+            });
         }
         // https://www.w3.org/TR/json-ld11-api/#object-to-rdf-conversion
         // 9
         if (value.type() == simdjson::ondemand::json_type::boolean || value.type() == simdjson::ondemand::json_type::number) {
-            auto [v, t] = stringify(value, true);
-            return TypedLiteralMapping{
-                std::move(v),
-                std::string(t)};
+            return stringify(value, true).transform([](StringifyResult &&r) -> ExpandedValue {
+                return TypedLiteralMapping{std::move(r.value), std::string(r.datatype)};
+            });
         }
-        return value;
+        // json_type::unknown: no json value starts with this character
+        return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value (unknown token)")};
     }
     std::expected<ExpandedValue, ExpandParser::error_type> ExpandParser::value_expansion(Context const &active_conext,
                                                                                             IRIMapping const &active_property,
@@ -83,69 +102,128 @@ namespace rdf4cpp::parser::json_ld {
             active_term != nullptr && active_term->direction_mapping != BaseDirection::None ? active_term->direction_mapping : active_conext.base_direction,
         };
     }
-    StringifyResult ExpandParser::stringify(simdjson::ondemand::value v, bool normalize, bool force_double, bool escape_string) {
-        auto t = *v.type();
+    std::expected<StringifyResult, ExpandParser::error_type> ExpandParser::stringify(simdjson::ondemand::value v, bool normalize, bool force_double, bool escape_string) {
+        simdjson::ondemand::json_type t{};
+        if (v.type().get(t) != simdjson::SUCCESS) {
+            return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value")};
+        }
         if (t == simdjson::ondemand::json_type::boolean) {
-            return {std::string{v.get_bool() ? "true" : "false"}, datatypes::registry::xsd_boolean};
+            bool b = false;
+            if (v.get_bool().get(b) != simdjson::SUCCESS) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid boolean (broken atom)")};
+            }
+            return StringifyResult{std::string{b ? "true" : "false"}, datatypes::registry::xsd_boolean};
         }
         if (t == simdjson::ondemand::json_type::number) {
             auto str = trim_raw_token(v.raw_json_token());
+            if (!ContextParser::is_json_number(str)) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid number (broken atom)")};
+            }
             auto d = datatypes::registry::util::from_chars<double, "">(str);
             if (std::isinf(d)) {
                 // JSON has no infinity, from_chars maps overflow to it (xsd semantics)
-                throw InvalidNode{"JSON-LD parsing error: number does not fit in a double"};
+                return std::unexpected{make_error(ParsingError::Type::BadLiteral, "number does not fit in a double")};
             }
             if (!normalize && d == 0.0) {
-                return {"0", datatypes::registry::xsd_integer};
+                return StringifyResult{"0", datatypes::registry::xsd_integer};
             }
             if (std::floor(d) != d || std::abs(d) >= 1.0e21 || force_double) {
                 if (normalize) {
-                    return {writer::StringWriter::oneshot([&](writer::StringWriter &w) {
+                    return StringifyResult{writer::StringWriter::oneshot([&](writer::StringWriter &w) {
                                 return datatypes::registry::util::to_chars_canonical(d, w);
                             }),
                             datatypes::registry::xsd_double};
                 }
-                return {std::string(str), datatypes::registry::xsd_double};
+                return StringifyResult{std::string(str), datatypes::registry::xsd_double};
             }
             if (normalize) {
                 // 2^63, the first double that int64_t cannot represent
                 static constexpr double int64_limit = 9223372036854775808.0;
                 if (std::abs(d) < int64_limit) {
-                    return {writer::StringWriter::oneshot([&](writer::StringWriter &w) {
+                    return StringifyResult{writer::StringWriter::oneshot([&](writer::StringWriter &w) {
                                 return datatypes::registry::util::to_chars_canonical(static_cast<int64_t>(d), w);
                             }),
                             datatypes::registry::xsd_integer};
                 }
                 // d is integral and below 1e21, so this is the canonical form of an integer
-                return {std::format("{:.0f}", d), datatypes::registry::xsd_integer};
+                return StringifyResult{std::format("{:.0f}", d), datatypes::registry::xsd_integer};
             }
-            return {std::string(str), datatypes::registry::xsd_integer};
+            return StringifyResult{std::string(str), datatypes::registry::xsd_integer};
         }
         if (t == simdjson::ondemand::json_type::string) {
-            auto s = *v.get_string();
-            return {escape_string ? std::format("\"{}\"", s) : std::string{s}, datatypes::registry::xsd_string};
+            std::string_view s;
+            if (v.get_string().get(s) != simdjson::SUCCESS) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid string")};
+            }
+            // the raw token keeps the escapes of the document, `get_string` checks them
+            return StringifyResult{escape_string ? std::string{trim_raw_token(v.raw_json_token())} : std::string{s}, datatypes::registry::xsd_string};
         }
-        if (v.is_null()) {
-            return {std::string{"null"}, ""};
+        bool null = false;
+        if (v.is_null().get(null) != simdjson::SUCCESS) {
+            return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid null (broken atom)")};
         }
-        return {std::string{trim_raw_token(*v.raw_json())}, ""};
+        if (null) {
+            return StringifyResult{std::string{"null"}, ""};
+        }
+        const auto from_raw = [&](auto v2) -> std::expected<StringifyResult, error_type> {
+            std::string_view raw;
+            auto val = ContextParser::json_validation_result_to_error(context_parser.validate_json(v2));
+            if (val.has_value()) {
+                return std::unexpected(*val);
+            }
+            v2.reset();
+            if (v2.raw_json().get(raw) != simdjson::SUCCESS) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value")};
+            }
+            return StringifyResult{std::string{trim_raw_token(raw)}, ""};
+        };
+        if (t == simdjson::ondemand::json_type::object) {
+            simdjson::ondemand::object obj;
+            if (auto const ec = v.get_object().get(obj); ec != simdjson::SUCCESS) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value")};
+            }
+            return from_raw(obj);
+        }
+        if (t == simdjson::ondemand::json_type::array) {
+            simdjson::ondemand::array arr;
+            if (auto const ec = v.get_array().get(arr); ec != simdjson::SUCCESS) {
+                return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value")};
+            }
+            return from_raw(arr);
+        }
+        return std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid json value")};
     }
-    TypedLiteralMapping ExpandParser::to_json_literal(simdjson::ondemand::value v) {
-        return TypedLiteralMapping{stringify(v, false, false, true).value, std::string{rdf_json_datatype}};
+    std::expected<TypedLiteralMapping, ExpandParser::error_type> ExpandParser::to_json_literal(simdjson::ondemand::value v) {
+        return stringify(v, false, false, true).transform([](StringifyResult &&r) {
+            return TypedLiteralMapping{std::move(r.value), std::string{rdf_json_datatype}};
+        });
     }
     std::expected<ExpandedLevel, ExpandParser::error_type> ExpandParser::expand_level(params::ExpandParams p) {
+        std::expected<ExpandedLevel, error_type> result{};
         if (!context_parser.stack_limiter.check()) {
-            return std::unexpected(make_error(ParsingError::Type::LimitExceeded, "stack limit"));
+            result = std::unexpected(make_error(ParsingError::Type::LimitExceeded, "stack limit"));
+            return result;
         }
 
         if (p.is_json_literal) {
-            return to_json_literal(p.element);
+            result = to_json_literal(p.element).transform([](TypedLiteralMapping &&m) -> ExpandedLevel {
+                return std::move(m);
+            });
+            return result;
         }
 
         // https://www.w3.org/TR/json-ld11-api/#expansion-algorithm
         // 1
-        if (!p.assume_no_scalar && !p.element_obj.has_value() && p.element.is_null()) {
-            return Null{};
+        if (!p.assume_no_scalar && !p.element_obj.has_value()) {
+            auto null = p.element.is_null();
+            if (!null.has_value()) {
+                result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid expand (broken null)"));
+                return result;
+            }
+            if (*null) {
+                result = Null{};
+                return result;
+            }
         }
         // 2
         // frame_expansion is unused
@@ -157,7 +235,13 @@ namespace rdf4cpp::parser::json_ld {
         // 4
         if (!p.element_obj.has_value() && p.element.is_scalar()) {
             if (p.active_property.type == IRIMappingType::None || p.active_property.is_keyword(keyword_graph)) {
-                return Null{};
+                // the parser drops the scalar, so simdjson on-demand never checks it
+                if (auto err = ContextParser::json_validation_result_to_error(context_parser.validate_json(p.element), ParsingError::Type::BadSyntax, "free floating scalar (broken json):"); err.has_value()) {
+                    result = std::unexpected(std::move(*err));
+                    return result;
+                }
+                result = Null{};
+                return result;
             }
             std::optional<Context> ctx = std::nullopt;
             if (property_scoped_context != nullptr) {
@@ -170,7 +254,8 @@ namespace rdf4cpp::parser::json_ld {
                     .number_of_remote_contexts = number_of_remote_contexts,
                 });
                 if (!r.has_value()) {
-                    return std::unexpected(r.error());
+                    result = std::unexpected(r.error());
+                    return result;
                 }
                 ctx = std::move(*r);
                 active_ctx = &*ctx;
@@ -178,25 +263,28 @@ namespace rdf4cpp::parser::json_ld {
             // no need to keep the context alive
             auto v = value_expansion(*active_ctx, p.active_property, p.element);
             if (v.has_value()) {
-                return std::visit([&]<typename T>(T &&t) -> std::expected<ExpandedLevel, error_type> {
+                result = std::visit([&]<typename T>(T &&t) -> std::expected<ExpandedLevel, error_type> {
                     if constexpr (std::same_as<T, IRIMapping>) {
-                        ExpandedMap result{};
-                        auto &e = result.entries.emplace_back(IRIMapping{std::string{keyword_id}, IRIMappingType::Keyword});
+                        ExpandedMap m{};
+                        auto &e = m.entries.emplace_back(IRIMapping{std::string{keyword_id}, IRIMappingType::Keyword});
                         e.keyword_values.emplace_back(std::forward<T>(t));
-                        result.expanded_from_no_map = true;
-                        return ExpandedLevel{result};
+                        m.expanded_from_no_map = true;
+                        return ExpandedLevel{std::move(m)};
                     } else {
                         return ExpandedLevel{std::forward<T>(t)};
                     }
                 },
                                   std::move(*v));
+                return result;
             }
-            return std::unexpected{std::move(v.error())};
+            result = std::unexpected{std::move(v.error())};
+            return result;
         }
         // 5
         if (p.element.type() == simdjson::ondemand::json_type::array) {
             // check for array happens before any call to expand
-            return std::unexpected(make_error(ParsingError::Type::BadSyntax, "unexpected array in expand?"));
+            result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "unexpected array in expand?"));
+            return result;
         }
         // 6
         auto elem_object = p.element_obj.has_value() ? *p.element_obj : static_cast<simdjson::ondemand::object>(p.element);
@@ -206,7 +294,7 @@ namespace rdf4cpp::parser::json_ld {
             bool has_id = false;
             bool any_other = false;
             for (auto e : elem_object) {
-                auto x = context_parser.iri_expansion(*active_ctx, e.escaped_key(), false, true);
+                auto x = context_parser.iri_expansion(*active_ctx, e.unescaped_key(), false, true);
                 if (x.has_value() && x->is_keyword(keyword_value)) {
                     clear = false;
                     break;
@@ -226,7 +314,7 @@ namespace rdf4cpp::parser::json_ld {
             }
         }
         // 8
-        ExpandedMap result{};
+        auto &result_map = std::get<ExpandedMap>(*result);
         if (property_scoped_context != nullptr) {
             size_t number_of_remote_contexts = 0;
             auto r = context_parser.parse_local_context(simdjson::padded_string_view{property_scoped_context->context}, {
@@ -238,17 +326,19 @@ namespace rdf4cpp::parser::json_ld {
                 .number_of_remote_contexts = number_of_remote_contexts,
             });
             if (!r.has_value()) {
-                return std::unexpected(r.error());
+                result = std::unexpected(r.error());
+                return result;
             }
-            result.active_context = &result.context_storage.emplace_front(std::move(*r));
-            active_ctx = result.active_context;
+            result_map.active_context = &result_map.context_storage.emplace_front(std::move(*r));
+            active_ctx = result_map.active_context;
         }
         // 9
         {
             auto [c, v] = try_get_field<simdjson::ondemand::value>(elem_object, keyword_context);
             if (c != simdjson::NO_SUCH_FIELD) {
                 if (c != simdjson::SUCCESS) {
-                    return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid context"));
+                    result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid context"));
+                    return result;
                 }
                 size_t number_of_remote_contexts = 0;
                 auto r = context_parser.parse_context(v, {
@@ -259,10 +349,11 @@ namespace rdf4cpp::parser::json_ld {
                     .number_of_remote_contexts = number_of_remote_contexts,
                 });
                 if (!r.has_value()) {
-                    return std::unexpected(r.error());
+                    result = std::unexpected(r.error());
+                    return result;
                 }
-                result.active_context = &result.context_storage.emplace_front(std::move(*r));
-                active_ctx = result.active_context;
+                result_map.active_context = &result_map.context_storage.emplace_front(std::move(*r));
+                active_ctx = result_map.active_context;
             }
         }
         // 10
@@ -270,13 +361,14 @@ namespace rdf4cpp::parser::json_ld {
         // 11
         std::optional<std::string> input_type = std::nullopt;
         {
-            std::vector<std::string> types{};
+            // unescaped key (for ordering) and escaped key (for looking up the field)
+            std::vector<std::pair<std::string, std::string>> types{};
             elem_object.reset();
             for (auto kv : elem_object) {
-                std::string_view k = kv.unescaped_key();
+                auto [k_escaped, k] = read_key(kv);
                 auto ex = context_parser.iri_expansion(*active_ctx, k, false, true);
                 if (ex.has_value() && ex->type == IRIMappingType::Keyword && ex->data == keyword_type) {
-                    types.emplace_back(k);
+                    types.emplace_back(k, k_escaped);
                 }
             }
             std::ranges::sort(types);
@@ -306,17 +398,18 @@ namespace rdf4cpp::parser::json_ld {
                 if (!r.has_value()) {
                     return r.error();
                 }
-                result.active_context = &result.context_storage.emplace_front(std::move(*r));
-                active_ctx = result.active_context;
+                result_map.active_context = &result_map.context_storage.emplace_front(std::move(*r));
+                active_ctx = result_map.active_context;
                 return std::nullopt;
             };
-            for (std::string_view const k : types) {
-                auto [c, v] = try_get_field<simdjson::ondemand::value>(elem_object, k);
+            for (auto const &[k, k_escaped] : types) {
+                auto [c, v] = try_get_field<simdjson::ondemand::value>(elem_object, std::string_view{k_escaped});
                 if (c == simdjson::SUCCESS) {
                     if (v.is_string()) {
                         auto e = handle_type(v.get_string());
                         if (e.has_value()) {
-                            return std::unexpected(*e);
+                            result = std::unexpected(*e);
+                            return result;
                         }
                     } else {
                         simdjson::ondemand::array a;
@@ -331,7 +424,8 @@ namespace rdf4cpp::parser::json_ld {
                             for (auto const &e : t) {
                                 auto err = handle_type(e);
                                 if (err.has_value()) {
-                                    return std::unexpected(*err);
+                                    result = std::unexpected(*err);
+                                    return result;
                                 }
                             }
                         }
@@ -343,7 +437,7 @@ namespace rdf4cpp::parser::json_ld {
         {
             elem_object.reset();
             auto r = expand_level_nested_recursive({
-                .result = result,
+                .result = result_map,
                 .elem_obj = elem_object,
                 .active_ctx = *active_ctx,
                 .type_scoped_context = *type_scoped_ctx,
@@ -353,39 +447,52 @@ namespace rdf4cpp::parser::json_ld {
                 .base_iri = p.base_iri,
             });
             if (r.has_value()) {
-                return std::unexpected(*r);
+                result = std::unexpected(*r);
+                return result;
             }
         }
 
         // 15
         elem_object.reset();
         {
-            auto *val = result.try_find_keyword(keyword_value);
+            auto *val = result_map.try_find_keyword(keyword_value);
             if (val != nullptr) {
-                for (auto const &e : result.entries) {
+                for (auto const &e : result_map.entries) {
                     static constexpr std::array kw = {keyword_direction, keyword_index, keyword_language, keyword_type, keyword_value};
                     if (e.key.type != IRIMappingType::Keyword
                         || !std::ranges::any_of(kw, [&](std::string_view a) {
                                return a == e.key.data;
                            })) {
-                        return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (invalid keyword)"));
+                        result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (invalid keyword)"));
+                        return result;
                     }
                 }
-                auto *type = result.try_find_keyword(keyword_type);
-                auto *lang = result.try_find_keyword(keyword_language);
-                auto *dir = result.try_find_keyword(keyword_direction);
+                auto *type = result_map.try_find_keyword(keyword_type);
+                auto *lang = result_map.try_find_keyword(keyword_language);
+                auto *dir = result_map.try_find_keyword(keyword_direction);
                 if (type != nullptr && (lang != nullptr || dir != nullptr)) {
-                    return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (type and language or direction)"));
+                    result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (type and language or direction)"));
+                    return result;
                 }
                 auto [c, val_obj] = try_get_field<simdjson::ondemand::value>(elem_object, val->path);
                 if (c != simdjson::SUCCESS) {
-                    return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (val not found)"));
+                    result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (val not found)"));
+                    return result;
                 }
                 if (type != nullptr && (type->is_json_literal || type->has_keyword_value(keyword_json))) {
-                    return to_json_literal(val_obj);
+                    result = to_json_literal(val_obj).transform([](TypedLiteralMapping &&m) -> ExpandedLevel {
+                        return std::move(m);
+                    });
+                    return result;
                 }
-                if (val_obj.is_null()) {
-                    return Null{};
+                auto val_obj_null = val_obj.is_null();
+                if (!val_obj_null.has_value()) {
+                    result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid value object (broken atom)"));
+                    return result;
+                }
+                if (*val_obj_null) {
+                    result = Null{};
+                    return result;
                 }
                 if (lang != nullptr || dir != nullptr) {
                     if (val_obj.is_string()) {
@@ -393,7 +500,8 @@ namespace rdf4cpp::parser::json_ld {
                         if (lang != nullptr) {
                             auto [ec, l] = try_get_field<std::string_view>(elem_object, lang->path);
                             if (ec != simdjson::SUCCESS) {
-                                return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid language-tagged value"));
+                                result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid language-tagged value"));
+                                return result;
                             }
                             lang_obj = std::string(l);
                         }
@@ -405,86 +513,144 @@ namespace rdf4cpp::parser::json_ld {
                                 d = *bd;
                             }
                         }
-                        return StringLikeLiteralMapping{
+                        result = StringLikeLiteralMapping{
                             std::string{std::string_view{val_obj.get_string()}},
                             std::move(lang_obj),
                             d,
                         };
+                        return result;
                     }
-                    return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid language-tagged value"));
+                    result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid language-tagged value"));
+                    return result;
                 }
                 bool fd = false;
                 if (type != nullptr) {
                     if (type->keyword_values.size() != 1 || type->keyword_values[0].type != IRIMappingType::IRI) {  // NOLINT(*-pro-bounds-avoid-unchecked-container-access)
-                        return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid typed value"));
+                        result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid typed value"));
+                        return result;
                     }
                     if (type->keyword_values[0].data == std::string_view(datatypes::registry::xsd_double)) {  // NOLINT(*-pro-bounds-avoid-unchecked-container-access)
                         fd = true;
                     }
                 }
-                auto [s, t] = stringify(val_obj, true, fd, false);
+                auto str = stringify(val_obj, true, fd, false);
+                if (!str.has_value()) {
+                    result = std::unexpected{std::move(str.error())};
+                    return result;
+                }
+                auto &[s, t] = *str;
                 if (type != nullptr) {
-                    return TypedLiteralMapping{
+                    result = TypedLiteralMapping{
                         std::move(s),
                         std::move(type->keyword_values[0].data),  // NOLINT(*-pro-bounds-avoid-unchecked-container-access)
                     };
+                    return result;
                 }
                 if (!t.empty()) {
-                    return TypedLiteralMapping{
+                    result = TypedLiteralMapping{
                         std::move(s),
                         std::string(t),
                     };
+                    return result;
                 }
-                return StringLikeLiteralMapping{
+                result = StringLikeLiteralMapping{
                     std::move(s),
                     std::nullopt,
                     BaseDirection::None,
                 };
+                return result;
             }
         }
         // 17
         {
-            if (result.try_find_keyword(keyword_set) != nullptr || result.try_find_keyword(keyword_list) != nullptr) {
+            if (result_map.try_find_keyword(keyword_set) != nullptr || result_map.try_find_keyword(keyword_list) != nullptr) {
                 size_t expected_size = 1;
-                if (result.try_find_keyword(keyword_index) != nullptr) {
+                if (result_map.try_find_keyword(keyword_index) != nullptr) {
                     expected_size = 2;
                 }
-                if (result.entries.size() != expected_size) {
-                    return std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid set or list object"));
+                if (result_map.entries.size() != expected_size) {
+                    result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "invalid set or list object"));
+                    return result;
                 }
-                auto *set = result.try_find_keyword(keyword_set);
+                auto *set = result_map.try_find_keyword(keyword_set);
                 if (set != nullptr) {
                     auto [c, el] = try_get_field<simdjson::ondemand::value>(elem_object, set->path);
                     if (c != simdjson::SUCCESS) {
-                        return std::unexpected(make_error(ParsingError::Type::BadSyntax, "set path not found?"));
+                        result = std::unexpected(make_error(ParsingError::Type::BadSyntax, "set path not found?"));
+                        return result;
                     }
+                    auto* active_ctx_storage = result_map.active_context;
+                    auto ctx_storage = std::move(result_map.context_storage);
                     if (el.type() == simdjson::ondemand::json_type::array) {
-                        return static_cast<simdjson::ondemand::array>(el);
+                        result = ExpandedArray{};
+                        auto& a = std::get<ExpandedArray>(*result);
+                        a.array = static_cast<simdjson::ondemand::array>(el);
+                        a.context_storage = std::move(ctx_storage);
+                        a.active_context = active_ctx_storage;
+                        return result;
                     }
-                    return expand_level({
-                        .active_context = p.active_context,
+                    auto inner = expand_level({
+                        .active_context = *active_ctx,
                         .active_property = p.active_property,
                         .element = el,
                         .base_iri = p.base_iri,
-                        .from_map = p.from_map,
+                        .from_map = false,
                     });
+                    // the paths of the inner entries are relative to the @set value, but parse looks them up
+                    // in the element containing @set, so they need the path to the @set value as prefix.
+                    // the paths inside next_level_pre_expanded are relative to the value their entry points to and stay as they are.
+                    if (inner.has_value() && std::holds_alternative<ExpandedMap>(*inner)) {
+                        // expanding the @set value moved the iterator into it. parse converts the element containing @set
+                        // to an object again, which requires the iterator to be at the start of that object.
+                        elem_object.reset();
+                        auto& map = std::get<ExpandedMap>(*inner);
+                        for (auto &entry : map.entries) {
+                            if (!entry.path.keys.empty()) {
+                                entry.path.keys.insert(entry.path.keys.begin(), set->path.keys.begin(), set->path.keys.end());
+                            }
+                        }
+                        map.splice_contexts(ctx_storage);
+                        if (map.active_context == nullptr) {
+                            map.active_context = active_ctx_storage;
+                        }
+                    }
+                    if (inner.has_value() && std::holds_alternative<simdjson::ondemand::array>(*inner)) {
+                        result = ExpandedArray{};
+                        auto& a = std::get<ExpandedArray>(*result);
+                        a.array = std::get<simdjson::ondemand::array>(*inner);
+                        a.context_storage = std::move(ctx_storage);
+                        a.active_context = active_ctx_storage;
+                        return result;
+                    }
+                    if (inner.has_value() && std::holds_alternative<ExpandedArray>(*inner)) {
+                        auto& ea = std::get<ExpandedArray>(*inner);
+                        ea.splice_contexts(ctx_storage);
+                    }
+                    result = std::move(inner);
+                    return result;
                 }
             }
         }
         // 18
-        if (result.try_find_keyword(keyword_language) != nullptr && result.entries.size() == 1) {
-            return Null{};
+        if (result_map.try_find_keyword(keyword_language) != nullptr && result_map.entries.size() == 1) {
+            result = Null{};
+            return result;
         }
         // 19
         if (p.active_property.type == IRIMappingType::None || p.active_property.is_keyword(keyword_graph)) {
-            if (result.entries.empty()) {
-                return Null{};
+            if (result_map.entries.empty()) {
+                result = Null{};
+                return result;
             }
-            if (result.entries.size() == 1 && (result.try_find_keyword(keyword_value) != nullptr || result.try_find_keyword(keyword_list) != nullptr || result.try_find_keyword(keyword_id) != nullptr)) {
-                return Null{};
+            if (result_map.entries.size() == 1 && (result_map.try_find_keyword(keyword_value) != nullptr || result_map.try_find_keyword(keyword_list) != nullptr || result_map.try_find_keyword(keyword_id) != nullptr)) {
+                result = Null{};
+                return result;
             }
         }
         // 20
+        if (result_map.entries.empty()) {
+            result_map.expanded_from_no_map = true;
+        }
         return result;
     }
     std::optional<ExpandParser::error_type> ExpandParser::expand_level_nested_recursive(params::ExpandNestedParams p) {
@@ -497,7 +663,7 @@ namespace rdf4cpp::parser::json_ld {
 
         for (auto kv : p.elem_obj) {
             // 13.1
-            std::string_view k = kv.unescaped_key();
+            auto [k_escaped, k] = read_key(kv);
             simdjson::ondemand::value v = *kv.value();
             if (k == keyword_context) {
                 continue;
@@ -512,6 +678,10 @@ namespace rdf4cpp::parser::json_ld {
             if (expanded_property->type == IRIMappingType::None
                 || !(expanded_property->type == IRIMappingType::Keyword
                      || expanded_property->data.find(':') != std::string::npos)) {
+                res = ContextParser::json_validation_result_to_error(context_parser.validate_json(v));
+                if (res.has_value()) {
+                    return res;
+                }
                 continue;
             }
             // 13.4
@@ -571,12 +741,12 @@ namespace rdf4cpp::parser::json_ld {
                 // 13.4.5
                 else if (expanded_property->data == keyword_graph) {
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.6
                 else if (expanded_property->data == keyword_included) { // NOLINT(*-branch-clone)
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.7
                 else if (expanded_property->data == keyword_value) {
@@ -586,7 +756,7 @@ namespace rdf4cpp::parser::json_ld {
                     }
                     if (p.input_type == keyword_json || v.is_scalar()) {
                         expanded_value.path = p.active_path;
-                        expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                        expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                         expanded_value.is_json_literal = p.input_type == keyword_json;
                     } else {
                         res = make_error(ParsingError::Type::BadSyntax, "invalid value object value");
@@ -600,7 +770,7 @@ namespace rdf4cpp::parser::json_ld {
                         return res;
                     }
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.9
                 else if (expanded_property->data == keyword_direction) {
@@ -622,20 +792,24 @@ namespace rdf4cpp::parser::json_ld {
                         return res;
                     }
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.11
                 else if (expanded_property->data == keyword_list) {
                     if (p.active_property.type == IRIMappingType::None || p.active_property.is_keyword(keyword_graph)) {
+                        res = ContextParser::json_validation_result_to_error(context_parser.validate_json(v));
+                        if (res.has_value()) {
+                            return res;
+                        }
                         continue;
                     }
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.12
                 else if (expanded_property->data == keyword_set) {
                     expanded_value.path = p.active_path;
-                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 }
                 // 13.4.13
                 else if (expanded_property->data == keyword_reverse) {
@@ -645,7 +819,7 @@ namespace rdf4cpp::parser::json_ld {
                         return res;
                     }
                     KeyPath path = p.active_path;
-                    path.keys.emplace_back(std::in_place_type<std::string>, k);
+                    path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                     res = expand_level_nested_recursive({
                         .result = p.result,
                         .elem_obj = v_obj,
@@ -672,7 +846,7 @@ namespace rdf4cpp::parser::json_ld {
                             return res;
                         }
                         KeyPath path = p.active_path;
-                        path.keys.emplace_back(std::in_place_type<std::string>, k);
+                        path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                         iter.push_index(path);
                         res = expand_level_nested_recursive({
                             .result = p.result,
@@ -692,6 +866,12 @@ namespace rdf4cpp::parser::json_ld {
                         res = std::nullopt;
                     }
                 }
+                else {
+                    res = ContextParser::json_validation_result_to_error(context_parser.validate_json(v));
+                    if (res.has_value()) {
+                        return res;
+                    }
+                }
                 // 13.4.16
                 if (!expanded_value.path.keys.empty() || !expanded_value.keyword_values.empty()) {
                     expanded_value.key = std::move(*expanded_property);
@@ -706,13 +886,13 @@ namespace rdf4cpp::parser::json_ld {
             expanded_value.is_reverse = p.reverse;
             if (term_definition != nullptr && term_definition->type_mapping == keyword_json) {
                 expanded_value.path = p.active_path;
-                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 expanded_value.is_json_literal = true;
             }
             // 13.7
             else if (term_definition != nullptr && term_definition->has_container_mapping(ContainerMapping::Language) && v.type() == simdjson::ondemand::json_type::object) {
                 expanded_value.path = p.active_path;
-                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
                 expanded_value.language_map = p.active_ctx.base_direction;
                 if (term_definition != nullptr && term_definition->direction_mapping != BaseDirection::None) {
                     expanded_value.language_map = term_definition->direction_mapping;
@@ -733,7 +913,7 @@ namespace rdf4cpp::parser::json_ld {
 
                 // 13.8.3
                 for (auto kw : simdjson::ondemand::object{v}) {
-                    std::string_view index = kw.unescaped_key();
+                    auto [index_escaped, index] = read_key(kw);
                     auto w = *kw.value();
 
                     Context const *map_context = nullptr;
@@ -787,9 +967,9 @@ namespace rdf4cpp::parser::json_ld {
                             auto &ge = next_lvl->entries.emplace_back(IRIMapping{std::string{keyword_graph}, IRIMappingType::Keyword});
 
                             ex.path = p.active_path;
-                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
 
-                            ge.path.keys.emplace_back(std::in_place_type<std::string>, index);
+                            ge.path.keys.emplace_back(std::in_place_type<std::string>, index_escaped);
                             iter.push_index(ge.path);
                         } else {
                             auto nl = expand_level({
@@ -810,8 +990,8 @@ namespace rdf4cpp::parser::json_ld {
                             }
 
                             ex.path = p.active_path;
-                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k);
-                            ex.path.keys.emplace_back(std::in_place_type<std::string>, index);
+                            ex.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
+                            ex.path.keys.emplace_back(std::in_place_type<std::string>, index_escaped);
                             iter.push_index(ex.path);
                         }
                         auto has_keyword = [&](std::string_view kwo) {
@@ -878,13 +1058,17 @@ namespace rdf4cpp::parser::json_ld {
                 continue;
             }
             // 13.10
-            else if (v.is_null()) {
+            else if (v.type() == simdjson::ondemand::json_type::null) {
+                if (!v.is_null().has_value()) {
+                    res = make_error(ParsingError::Type::BadSyntax, "failed to expand (broken null)");
+                    return res;
+                }
                 continue;
             }
             // 13.9
             else {
                 expanded_value.path = p.active_path;
-                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k);
+                expanded_value.path.keys.emplace_back(std::in_place_type<std::string>, k_escaped);
             }
             // 13.10
             if (expanded_value.path.keys.empty() && expanded_value.keyword_values.empty()) {

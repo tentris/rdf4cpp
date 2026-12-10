@@ -344,18 +344,29 @@ namespace rdf4cpp::parser {
 
             TermDefinition *try_find_term(std::string_view key);
             [[nodiscard]] TermDefinition const *try_find_term(std::string_view key) const;
+            /**
+             * same as try_find_term, but does not check ignored
+             */
+            TermDefinition *try_find_term_for_parse(std::string_view key);
+            void emplace_term(std::string_view key);
 
         private:
             [[nodiscard]] size_t find_term_position(std::string_view key) const;
+            [[nodiscard]] bool index_enabled() const;
         };
 
 
-        struct ExpandedMapEntry;
-        struct ExpandedMap {
-            std::vector<ExpandedMapEntry> entries;
+        struct ExpandedContext {
             Context *active_context = nullptr;
             // moving the contained objects is not allowed
             std::forward_list<Context> context_storage;
+
+            void splice_contexts(std::forward_list<Context>& to_splice);
+        };
+        struct ExpandedMapEntry;
+        struct ExpandedMap : ExpandedContext {
+            std::vector<ExpandedMapEntry> entries;
+
             // if set, this map was expanded from something that is not a map (example: a string
             // converted to a map containing only an @id entry). parse may then not cast the input
             // element to an object, and only entries consisting of keyword_values may be in this map.
@@ -364,8 +375,13 @@ namespace rdf4cpp::parser {
             constexpr ExpandedMapEntry *try_find_entry(IRIMapping const &key);
             constexpr ExpandedMapEntry *try_find_keyword(std::string_view key);
         };
+
+        struct ExpandedArray : ExpandedContext {
+            simdjson::ondemand::array array;
+        };
+
         // result of the expand level function
-        using ExpandedLevel = std::variant<ExpandedMap, StringLikeLiteralMapping, TypedLiteralMapping, Null, simdjson::ondemand::value, simdjson::ondemand::array>;
+        using ExpandedLevel = std::variant<ExpandedMap, StringLikeLiteralMapping, TypedLiteralMapping, Null, simdjson::ondemand::value, simdjson::ondemand::array, ExpandedArray>;
 
 
         struct ExpandedMapEntry {

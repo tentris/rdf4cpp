@@ -12,9 +12,12 @@ namespace rdf4cpp::parser {
         /**
          * represents a path of object/map keys and array indices that lead from an object/map to a value.
          * for API reasons always starts at an object, so the first entry is expected to be a key (std::string).
+         * keys are stored escaped (as they appear in the document), because simdjson finds a field by its raw key.
          */
         struct KeyPath {
             std::vector<std::variant<std::string, size_t>> keys;
+
+            auto operator<=>(const KeyPath &) const noexcept = default;
         };
     }  // namespace json_ld
 
@@ -85,7 +88,11 @@ namespace rdf4cpp::parser {
         if (error_code != simdjson::SUCCESS) {
             return std::tuple(error_code, std::nullopt);
         }
-        if (val.is_null()) {
+        auto is_null = val.is_null();
+        if (!is_null.has_value()) {
+            return std::tuple(simdjson::N_ATOM_ERROR, std::nullopt);
+        }
+        if (*is_null) {
             return std::tuple(error_code, std::nullopt);
         }
         T result{};

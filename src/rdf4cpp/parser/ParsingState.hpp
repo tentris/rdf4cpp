@@ -124,6 +124,8 @@ struct ParsingState {
      * Depending on how the thread running the parser is configured, different limits are required.
      * Example: a std::thread on macOS has only 512KiB, so the limit should be lowered from the default.
      * A reached limit is reported as "stack limit" (ParsingError::Type::LimitExceeded).
+     * In debug builds (simdjson defines SIMDJSON_DEVELOPMENT_CHECKS if NDEBUG is not defined and the build is not optimized), simdjson additionally aborts with an assert when objects and arrays
+     * are nested simdjson::DEFAULT_MAX_DEPTH (1024) levels deep or deeper, independent of this limit.
      */
     size_t stack_space_limit = default_stack_space_limit;
 };

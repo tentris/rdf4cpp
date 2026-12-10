@@ -269,6 +269,13 @@ namespace rdf4cpp::parser {
             }
             co_return;
         }
+        // simdjson on-demand reads only what is accessed, so the rest of a top level object needs to be iterated
+        // for the iterator to reach the end of the document (checked with at_end).
+        // a value can only be converted to an object while the iterator is at its start, so this happens before the expansion.
+        std::optional<simdjson::ondemand::object> top_level_obj;
+        if (p.is_top_level && p.element.type() == simdjson::ondemand::json_type::object) {
+            top_level_obj = static_cast<simdjson::ondemand::object>(p.element);
+        }
         auto expanded = expand_parser_.expand_level({
             .active_context = p.active_ctx,
             .active_property = p.active_property,
@@ -276,12 +283,18 @@ namespace rdf4cpp::parser {
             .base_iri = p.base_iri,
             .assume_no_scalar = p.is_top_level,
             .is_json_literal = p.is_json_literal,
+            .element_obj = top_level_obj,
         });
         if (!expanded.has_value()) {
             co_yield fail(expanded.error());
             co_return;
         }
         co_yield std::ranges::elements_of(parse(p, *expanded));
+        if (top_level_obj.has_value() && !failed_) {
+            top_level_obj->reset();
+            for (const auto _ : *top_level_obj) {
+            }
+        }
     }
     IStreamQuadIterator::ImplJsonLd::result_generator IStreamQuadIterator::ImplJsonLd::parse(params::ParseParams p, json_ld::ExpandedLevel &expanded) {
         if (std::holds_alternative<json_ld::Null>(expanded)) {
@@ -293,10 +306,36 @@ namespace rdf4cpp::parser {
         }
 
         if (std::holds_alternative<simdjson::ondemand::array>(expanded)) {
-            for (auto element : std::get<simdjson::ondemand::array>(expanded)) {
+            auto ar = std::get<simdjson::ondemand::array>(expanded);
+            ar.reset();
+            for (auto element : ar) {
                 auto element_params = p;
                 element_params.element = *element;
                 co_yield std::ranges::elements_of(parse(element_params));
+                if (failed_) {
+                    co_return;
+                }
+            }
+            co_return;
+        }
+
+        if (std::holds_alternative<json_ld::ExpandedArray>(expanded)) {
+            auto& ar = std::get<json_ld::ExpandedArray>(expanded);
+            ar.array.reset();
+            for (auto element : ar.array) {
+                co_yield std::ranges::elements_of(parse({
+                    .element = *element,
+                    .active_ctx = ar.active_context == nullptr ? p.active_ctx : *ar.active_context,
+                    .base_iri = p.base_iri,
+                    .active_graph = p.active_graph,
+                    .active_subject = p.active_subject,
+                    .active_property = p.active_property,
+                    .obj_out = p.obj_out,
+                    .is_top_level = p.is_top_level,
+                    .is_reverse = p.is_reverse,
+                    .is_json_literal = p.is_json_literal,
+                    .is_included = p.is_included,
+                }));
                 if (failed_) {
                     co_return;
                 }
@@ -407,6 +446,32 @@ namespace rdf4cpp::parser {
                 if (id_entry != nullptr && !id_entry->keyword_values.empty()) {
                     id = std::move(id_entry->keyword_values[0]);  // NOLINT(*-pro-bounds-avoid-unchecked-container-access)
                     if (id.type == json_ld::IRIMappingType::None) {
+                        // the node object is dropped, so its entries are never read and simdjson on-demand never checks them
+                        if (!map.expanded_from_no_map) {
+                            struct PathSetEntry {
+                                json_ld::KeyPath const *path;
+
+                                auto operator<=>(const PathSetEntry &o) const noexcept {
+                                    return *path <=> *o.path;
+                                }
+                            };
+                            std::set<PathSetEntry> checked_paths;
+                            for (auto const &entry : map.entries) {
+                                // an entry without a path holds values that expand_level already read
+                                if (entry.path.keys.empty() || !checked_paths.emplace(&entry.path).second) {
+                                    continue;
+                                }
+                                auto [ec, v] = try_get_field<simdjson::ondemand::value>(obj, entry.path);
+                                if (ec == simdjson::SUCCESS) {
+                                    ec = expand_parser_.context_parser.validate_json(v);
+                                }
+                                auto err = json_ld::ContextParser::json_validation_result_to_error(ec, ParsingError::Type::BadSyntax, "invalid node object (broken json):");
+                                if (err.has_value()) {
+                                    co_yield fail(std::move(*err));
+                                    co_return;
+                                }
+                            }
+                        }
                         co_return;
                     }
                 }
@@ -737,7 +802,7 @@ namespace rdf4cpp::parser {
         }
         try {
             simdjson::ondemand::parser parser{};
-            auto c = parser.allocate(json_data_->size() * BufferSizeMult);
+            auto c = parser.allocate(json_data_->size() * json_ld::ContextParser::BufferSizeMult);
             if (c != simdjson::SUCCESS) {
                 co_yield fail(json_ld::make_error(ParsingError::Type::BadSyntax, "failed to allocate parser"));
                 co_return;
@@ -758,6 +823,10 @@ namespace rdf4cpp::parser {
                 .active_property = {},
                 .is_top_level = true,
             }));
+            // an earlier error ends the parse early, so the document is not at its end
+            if (!failed_ && !doc.at_end()) {
+                error = json_ld::make_error(ParsingError::Type::BadSyntax, "parser not at the end");
+            }
         } catch (simdjson::simdjson_error const &e) {
             error = json_ld::make_error(ParsingError::Type::BadSyntax, e.what());
         } catch (InvalidNode const &e) {
