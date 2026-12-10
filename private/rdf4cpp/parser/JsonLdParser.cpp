@@ -293,7 +293,9 @@ namespace rdf4cpp::parser {
         }
 
         if (std::holds_alternative<simdjson::ondemand::array>(expanded)) {
-            for (auto element : std::get<simdjson::ondemand::array>(expanded)) {
+            auto ar = std::get<simdjson::ondemand::array>(expanded);
+            ar.reset();
+            for (auto element : ar) {
                 auto element_params = p;
                 element_params.element = *element;
                 co_yield std::ranges::elements_of(parse(element_params));
@@ -306,6 +308,7 @@ namespace rdf4cpp::parser {
 
         if (std::holds_alternative<json_ld::ExpandedArray>(expanded)) {
             auto& ar = std::get<json_ld::ExpandedArray>(expanded);
+            ar.array.reset();
             for (auto element : ar.array) {
                 co_yield std::ranges::elements_of(parse({
                     .element = *element,

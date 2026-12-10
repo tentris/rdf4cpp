@@ -269,7 +269,10 @@ namespace rdf4cpp::parser::json_ld {
                         if (i == nullptr) {
                             result->emplace_term(key);
                         } else if (i->parse_state != ParseState::NotStarted) {
-                            previous_terms.emplace_back(std::move(*i));
+                            if (!i->ignored) {
+                                previous_terms.emplace_back(std::move(*i));
+                                std::ranges::sort(previous_terms, {}, &TermDefinition::key);
+                            }
                             *i = TermDefinition{key};
                         }
                     }
@@ -389,7 +392,7 @@ namespace rdf4cpp::parser::json_ld {
         auto handle_null = [&]() -> std::expected<Context, error_type> {
             if (!p.override_protected) {
                 for (auto const &t : p.active_context.terms) {
-                    if (t.is_protected) {
+                    if (t.is_protected && !t.ignored) {
                         result = std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid context nullification")};
                         return result;
                     }
@@ -615,10 +618,9 @@ namespace rdf4cpp::parser::json_ld {
         // 6 (out of order, because type gets handled differently)
         TermDefinition const *previous_definition = nullptr;
         {
-            auto i = std::ranges::find_if(p.previous_terms, [&](TermDefinition const &t) {
-                return t.key == p.term.key;
-            });
-            if (i != p.previous_terms.end()) {
+            // previous_terms is sorted by key at the end of 5.12
+            auto i = std::ranges::lower_bound(p.previous_terms, p.term.key, {}, &TermDefinition::key);
+            if (i != p.previous_terms.end() && i->key == p.term.key) {
                 previous_definition = &*i;
             }
         }
@@ -766,7 +768,7 @@ namespace rdf4cpp::parser::json_ld {
             p.term.is_simple = true;
             p.term.is_protected = p.is_protected;
             res = handle_id(static_cast<std::string_view>(value));
-            if (res.has_value()) {
+            if (res.has_value() || p.term.ignored) {
                 return res;
             }
             skip_object = true;
@@ -926,6 +928,11 @@ namespace rdf4cpp::parser::json_ld {
                     }
                     res = handle_id(v);
                     if (res.has_value()) {
+                        return res;
+                    }
+                    if (p.term.ignored) {
+                        // 14.2.2 returns for an ignored term, so steps 19 to 27 do not check the other entries
+                        res = finish_object(ob);
                         return res;
                     }
                 } else {
@@ -1205,6 +1212,18 @@ namespace rdf4cpp::parser::json_ld {
                         res = make_error(ParsingError::Type::BadSyntax, "invalid term definition");
                         return res;
                     }
+                    // with @type, steps 22 and 23 do not read @language and @direction, so simdjson does not check their json
+                    if (has_type && (esc == keyword_language || esc == keyword_direction)) {
+                        simdjson::ondemand::value entry_value;
+                        auto ec = e.value().get(entry_value);
+                        if (ec == simdjson::SUCCESS) {
+                            ec = validate_json(entry_value);
+                        }
+                        res = json_validation_result_to_error(ec, ParsingError::Type::BadSyntax, "invalid term definition (broken json):");
+                        if (res.has_value()) {
+                            return res;
+                        }
+                    }
                 }
             }
         }
@@ -1250,12 +1269,47 @@ namespace rdf4cpp::parser::json_ld {
         return simdjson::SUCCESS;
     }
 
+    bool ContextParser::is_json_number(std::string_view token) {
+        while (!token.empty() && (token.back() == ' ' || token.back() == '\t' || token.back() == '\n' || token.back() == '\r')) {
+            token.remove_suffix(1);
+        }
+        size_t i = 0;
+        auto const digits = [&]() {
+            size_t const start = i;
+            while (i < token.size() && token[i] >= '0' && token[i] <= '9') {
+                ++i;
+            }
+            return i > start;
+        };
+        if (i < token.size() && token[i] == '-') {
+            ++i;
+        }
+        if (i < token.size() && token[i] == '0') {
+            ++i;
+        } else if (!digits()) {
+            return false;
+        }
+        if (i < token.size() && token[i] == '.') {
+            ++i;
+            if (!digits()) {
+                return false;
+            }
+        }
+        if (i < token.size() && (token[i] == 'e' || token[i] == 'E')) {
+            ++i;
+            if (i < token.size() && (token[i] == '+' || token[i] == '-')) {
+                ++i;
+            }
+            if (!digits()) {
+                return false;
+            }
+        }
+        return i == token.size();
+    }
+
     simdjson::error_code ContextParser::validate_json(simdjson::ondemand::value value) {
         // the recursion needs one stack frame per nesting level, so the depth is limited
         if (!stack_limiter.check()) {
-            return simdjson::DEPTH_ERROR;
-        }
-        if (static_cast<size_t>(value.current_depth()) >= simdjson::DEFAULT_MAX_DEPTH) {
             return simdjson::DEPTH_ERROR;
         }
         simdjson::ondemand::json_type type;
@@ -1290,8 +1344,8 @@ namespace rdf4cpp::parser::json_ld {
                 return value.get_bool().get(b);
             }
             case simdjson::ondemand::json_type::number:
-                // numbers are not parsed, simdjson fails on an integer above 64 bits
-                return simdjson::SUCCESS;
+                // simdjson fails on an integer above 64 bits, so this checks only the grammar of the number
+                return is_json_number(value.raw_json_token()) ? simdjson::SUCCESS : simdjson::NUMBER_ERROR;
             default:
                 // json_type::unknown: no json value starts with this character
                 return simdjson::TAPE_ERROR;
