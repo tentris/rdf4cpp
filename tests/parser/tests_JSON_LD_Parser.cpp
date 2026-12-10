@@ -2350,6 +2350,50 @@ TEST_CASE("an @context next to @set applies to the @set value") {
     }
 }
 
+TEST_CASE("a type-scoped context does not apply to the value of @set or of a nested node object") {
+    // step 7 of the expansion reverts the type-scoped context for a map without @value. the values in this map use the previous context.
+    SUBCASE("a string value uses the type-scoped context") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a string in @set") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@set": "v"}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings in @set") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@set": ["v"]}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object in @set") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@set": {"http://ex/q": "v"}}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a nested node object") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"http://ex/q": "v"}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings in @list") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@list": ["v"]}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"v\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("the @set value of an index map entry is not expanded from a map") {
     // 13.8.3.7.2 expands the index value with from map = true, so step 7 keeps the type-scoped context of T.
     // 13.4.12 expands the @set value without from map, so step 7 reverts to the previous context.
