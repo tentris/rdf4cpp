@@ -712,6 +712,30 @@ TEST_SUITE("deferred numeric ops") {
         CHECK_THROWS_AS((void) Literal::make_typed_from_value(std::any{1}, IRI::datatype<rdf::LangString>()), std::bad_any_cast);
     }
 
+    TEST_CASE("make_typed_from_value with the small_type or the big_type of a PrecisionVariant") {
+        using namespace datatypes;
+        using dice::template_library::SubProcessResult;
+
+        Int128 const big = Int128{1} << 100;
+        xsd::Integer::cpp_type::big_type const huge = xsd::Integer::cpp_type::big_type{big} * big;
+
+        // the typed overloads accept these types, so the std::any overload accepts them too.
+        // each call runs in a child process first, because a call that aborts stops the test binary.
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{Int128{42}}, IRI::datatype<xsd::Integer>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{big}, IRI::datatype<xsd::Integer>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{huge}, IRI::datatype<xsd::Integer>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{Int128{5}}, IRI::datatype<xsd::NonNegativeInteger>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{Decimal128{42, 1}}, IRI::datatype<xsd::Decimal>()), SubProcessResult::ExitSuccess);
+
+        CHECK(Literal::make_typed_from_value(std::any{Int128{42}}, IRI::datatype<xsd::Integer>()).order_eq(Literal::make_typed_from_value<xsd::Integer>(Int128{42})));
+        CHECK(Literal::make_typed_from_value(std::any{big}, IRI::datatype<xsd::Integer>()).order_eq(Literal::make_typed_from_value<xsd::Integer>(big)));
+        CHECK(Literal::make_typed_from_value(std::any{huge}, IRI::datatype<xsd::Integer>()).order_eq(Literal::make_typed_from_value<xsd::Integer>(huge)));
+        CHECK(Literal::make_typed_from_value(std::any{Int128{5}}, IRI::datatype<xsd::NonNegativeInteger>()).order_eq(Literal::make_typed("5", IRI::datatype<xsd::NonNegativeInteger>())));
+        CHECK(Literal::make_typed_from_value(std::any{Decimal128{42, 1}}, IRI::datatype<xsd::Decimal>()).order_eq(Literal::make_typed("4.2", IRI::datatype<xsd::Decimal>())));
+        // materialize_deferred makes the Literal with make_typed_from_value
+        CHECK(materialize_deferred(DeferredLiteral{std::any{Int128{42}}, IRI::datatype<xsd::Integer>()}).order_eq(Literal::make_typed("42", IRI::datatype<xsd::Integer>())));
+    }
+
     TEST_CASE("materializing into another node storage") {
         storage::reference_node_storage::UnsyncReferenceNodeStorage node_storage{};
 

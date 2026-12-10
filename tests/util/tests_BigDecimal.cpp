@@ -9,6 +9,8 @@
 #include <rdf4cpp/datatypes/registry/util/ConstexprString.hpp>
 #include <rdf4cpp/datatypes/registry/util/CharConvExt.hpp>
 
+#include <boost/multiprecision/cpp_bin_float.hpp>
+
 using Dec = rdf4cpp::Decimal128;
 using DecI = rdf4cpp::util::BigDecimal<int32_t, uint32_t>;
 using RoundingMode = rdf4cpp::util::RoundingMode;
@@ -20,10 +22,38 @@ namespace doctest {
             return doctest::String{s.data(), static_cast<unsigned int>(s.size())};
         }
     };
+    template<> struct StringMaker<std::partial_ordering> {
+        static String convert(std::partial_ordering const &value) {
+            if (value == std::partial_ordering::less) {
+                return "less";
+            }
+            if (value == std::partial_ordering::greater) {
+                return "greater";
+            }
+            if (value == std::partial_ordering::equivalent) {
+                return "equivalent";
+            }
+            return "unordered";
+        }
+    };
 }
 static_assert(!rdf4cpp::util::detail::BoostNumber<rdf4cpp::Int128>);
 static_assert(rdf4cpp::util::detail::BoostNumber<boost::multiprecision::checked_cpp_int>);
 static_assert(!rdf4cpp::util::detail::BoostNumber<int>);
+
+// a type of a user at global scope, with a defaulted three-way comparison of a boost float member
+struct QuadWrapper {
+    boost::multiprecision::cpp_bin_float_quad value;
+    std::partial_ordering operator<=>(QuadWrapper const &) const = default;
+    bool operator==(QuadWrapper const &) const = default;
+};
+
+TEST_CASE("defaulted comparison of a boost float NaN is unordered") {
+    // a NaN has no order, also in a file that includes the rdf4cpp headers
+    auto const nan = std::numeric_limits<boost::multiprecision::cpp_bin_float_quad>::quiet_NaN();
+    CHECK((QuadWrapper{nan} <=> QuadWrapper{nan}) == std::partial_ordering::unordered);
+    CHECK((QuadWrapper{nan} <=> QuadWrapper{1}) == std::partial_ordering::unordered);
+}
 
 TEST_CASE_TEMPLATE("checked arithmetic signed", T, int32_t, int64_t, rdf4cpp::Int128, boost::multiprecision::checked_int256_t) {
     using namespace rdf4cpp::util::detail;
@@ -574,4 +604,31 @@ TEST_CASE("conversion") {
             );
         }
     }
+}
+
+// true if the comparison does not compile, or if it compiles and the two values are not equal
+template<typename X, typename Y>
+bool unequal_or_not_comparable(X const &x, Y const &y) {
+    if constexpr (requires { { x == y } -> std::convertible_to<bool>; }) {
+        return !static_cast<bool>(x == y);
+    } else {
+        return true;
+    }
+}
+
+TEST_CASE_TEMPLATE("equality with an arithmetic value that is not an int", D, Dec, rdf4cpp::BigDecimal) {
+    // a conversion to int changes these values: 0.5 becomes 0, 5000000000 becomes 705032704
+    D const zero{std::string_view{"0"}};
+    D const low_bits{std::string_view{"705032704"}};
+    CHECK(unequal_or_not_comparable(zero, 0.5));
+    CHECK(unequal_or_not_comparable(0.5, zero));
+    CHECK(unequal_or_not_comparable(low_bits, 5'000'000'000LL));
+    CHECK(unequal_or_not_comparable(5'000'000'000LL, low_bits));
+
+    // an int compares by its value
+    D const five{std::string_view{"5"}};
+    CHECK(five == 5);
+    CHECK(5 == five);
+    CHECK(five != 6);
+    CHECK(zero == 0);
 }

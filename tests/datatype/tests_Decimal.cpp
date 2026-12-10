@@ -3,6 +3,8 @@
 #include <doctest/doctest.h>
 #include <rdf4cpp.hpp>
 
+#include <chrono>
+
 using namespace rdf4cpp;
 
 TEST_CASE("decimal capabilities") {
@@ -530,6 +532,26 @@ TEST_CASE("PrecisionVariant") {
             CHECK(is_small(max_p1 - one));
             CHECK(Literal::make_typed_from_value<D>(Big{"4.2"}).compare(Literal::make_typed_from_value<D>(Small{"4.2"})) == std::partial_ordering::equivalent);
         }
+
+        SUBCASE("comparison with an arithmetic value that is not an int") {
+            // the comparison gives the right result, or it does not compile
+            auto const less_or_not_comparable = [](auto const &lhs, auto const &rhs) {
+                if constexpr (requires { { lhs < rhs } -> std::convertible_to<bool>; }) {
+                    return static_cast<bool>(lhs < rhs);
+                } else {
+                    return true;
+                }
+            };
+            auto const unequal_or_not_comparable = [](auto const &lhs, auto const &rhs) {
+                if constexpr (requires { { lhs == rhs } -> std::convertible_to<bool>; }) {
+                    return !static_cast<bool>(lhs == rhs);
+                } else {
+                    return true;
+                }
+            };
+            CHECK(less_or_not_comparable(D::cpp_type{Small{"0.25"}}, 0.5));
+            CHECK(unequal_or_not_comparable(D::cpp_type{Small{"705032704"}}, 5'000'000'000LL));
+        }
     }
 
     SUBCASE("to float/double") {
@@ -618,6 +640,19 @@ TEST_CASE("PrecisionVariant") {
             }
         }
 
+        SUBCASE("same rule below and above the limit of small") {
+            // the cast keeps the shortest text that round-trips or the exact binary value.
+            // 1e38 fits into small and 1e39 does not fit, but the cast uses the same rule for the two values.
+            auto const below = Literal::make_typed_from_value<Dbl>(1e38).cast<D>();
+            auto const above = Literal::make_typed_from_value<Dbl>(1e39).cast<D>();
+            REQUIRE(below.datatype_eq<D>());
+            REQUIRE(above.datatype_eq<D>());
+            INFO("1e38 gives " << below.lexical_form() << ", 1e39 gives " << above.lexical_form());
+            bool const below_is_shortest = below == Literal::make_typed<D>("100000000000000000000000000000000000000");
+            bool const above_is_shortest = above == Literal::make_typed<D>("1000000000000000000000000000000000000000");
+            CHECK(below_is_shortest == above_is_shortest);
+        }
+
         SUBCASE("not representable") {
             CHECK(Literal::make_typed_from_value<Dbl>(std::numeric_limits<double>::infinity()).cast<D>().null());
             CHECK(Literal::make_typed_from_value<Dbl>(-std::numeric_limits<double>::infinity()).cast<D>().null());
@@ -694,5 +729,42 @@ TEST_CASE("PrecisionVariant") {
             CHECK(is_big(lit));
             CHECK(lit.lexical_form() == s);
         }
+    }
+
+    SUBCASE("comparison and round with a large exponent gap") {
+        // the exponents of the operands differ by about 2^22, but the comparison and round do not compute 10^(2^22).
+        // That computation takes about 1 s. A comparison or round without it takes some microseconds.
+        using Seconds = std::chrono::duration<double>;
+        auto constexpr time_limit = std::chrono::milliseconds{200};
+
+        D::cpp_type const tiny{Small{Int128{1}, 1u << 22}};  // 10^-(2^22)
+        D::cpp_type const big{Big{huge}};
+        D::cpp_type const tiny_big{Big{boost::multiprecision::pow(BigInt{3}, 128), (1u << 22) + 128}};  // 3^128 * 10^-(2^22 + 128), less than 0.5
+        REQUIRE(dtl::holds_alternative<Small>(tiny));
+        REQUIRE(dtl::holds_alternative<Big>(big));
+        REQUIRE(dtl::holds_alternative<Big>(tiny_big));
+
+        auto start = std::chrono::steady_clock::now();
+        auto const tiny_order = D::compare(tiny, big);
+        Seconds const tiny_order_time = std::chrono::steady_clock::now() - start;
+
+        start = std::chrono::steady_clock::now();
+        auto const big_order = D::compare(big, tiny);
+        Seconds const big_order_time = std::chrono::steady_clock::now() - start;
+
+        start = std::chrono::steady_clock::now();
+        auto const rounded = D::round(tiny_big);
+        Seconds const round_time = std::chrono::steady_clock::now() - start;
+
+        CHECK(std::is_lt(tiny_order));
+        CHECK(std::is_gt(big_order));
+        REQUIRE(rounded.has_value());
+        CHECK(*rounded == 0);
+
+        INFO("compare(tiny, big) took " << tiny_order_time.count() << " s, compare(big, tiny) took " << big_order_time.count()
+                                        << " s, round(tiny_big) took " << round_time.count() << " s");
+        CHECK(tiny_order_time < time_limit);
+        CHECK(big_order_time < time_limit);
+        CHECK(round_time < time_limit);
     }
 }

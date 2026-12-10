@@ -777,6 +777,23 @@ TEST_CASE("arithmetic") {
     CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("P4Y") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P2Y")) == Literal::make_typed<datatypes::xsd::Decimal>("2"));
 }
 
+TEST_CASE("duration division matches decimal division") {
+    using namespace rdf4cpp;
+
+    // XPath defines the division of two durations as op:numeric-divide of two xs:decimal values
+    // https://www.w3.org/TR/xpath-functions-31/#func-divide-dayTimeDuration-by-dayTimeDuration
+    // https://www.w3.org/TR/xpath-functions-31/#func-divide-yearMonthDuration-by-yearMonthDuration
+
+    // 8640000000000000001 ns / 3 ns: the quotient has 20 fractional digits, as the quotient of the xs:decimal values
+    CHECK((Literal::make_typed<datatypes::xsd::DayTimeDuration>("P100000DT0.000000001S") / Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT0.000000003S")) == Literal::make_typed<datatypes::xsd::Decimal>("2880000000000000000.33333333333333333333"));
+    // -1 / 3: the quotient has the same last digit as the quotient of the xs:decimal values
+    CHECK((Literal::make_typed<datatypes::xsd::DayTimeDuration>("-PT1S") / Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT3S")) == Literal::make_typed<datatypes::xsd::Decimal>("-0.33333333333333333333"));
+    CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("-P1M") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P3M")) == Literal::make_typed<datatypes::xsd::Decimal>("-0.33333333333333333333"));
+    // a division by zero gives no value
+    CHECK((Literal::make_typed<datatypes::xsd::DayTimeDuration>("P1D") / Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT0S")).null());
+    CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("P1Y") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P0M")).null());
+}
+
 TEST_CASE("misc") {
     using namespace rdf4cpp;
 
@@ -804,4 +821,19 @@ TEST_CASE("misc") {
         CHECK(Literal::make_typed<datatypes::xsd::Date>("2001-01-01") <= query);
         CHECK(Literal::make_typed<datatypes::xsd::Date>("2001-01-01Z") <= query);
     }
+}
+
+TEST_CASE("canonical form of duration seconds has no zero in front") {
+    using namespace rdf4cpp;
+
+    // https://www.w3.org/TR/xmlschema11-2/#f-duSecCanFragMap
+    // duSecondCanonicalFragmentMap writes the seconds as an unsigned decimal number with no zero in front
+    CHECK(Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT3S").lexical_form() == "PT3S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::DayTimeDuration>(std::chrono::milliseconds{500}).lexical_form() == "PT0.5S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::DayTimeDuration>(std::chrono::nanoseconds{3}).lexical_form() == "PT0.000000003S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::Duration>(std::make_pair(std::chrono::months{0}, std::chrono::milliseconds{500})).lexical_form() == "PT0.5S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::Duration>(std::make_pair(std::chrono::months{1}, std::chrono::nanoseconds{3})).lexical_form() == "P1MT0.000000003S");
+
+    // a value with two integer digits in the seconds
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::DayTimeDuration>(std::chrono::milliseconds{-10500}).lexical_form() == "-PT10.5S");
 }

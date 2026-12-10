@@ -149,6 +149,17 @@ TEST_CASE("Datatype Integer overread UB") {
     CHECK(lit.value<datatypes::xsd::Integer>() == 123);
 }
 
+TEST_CASE("Datatype Integer invalid character parsing") {
+    IRI const type_iri{datatypes::xsd::Integer::identifier};
+    Literal no_discard_dummy;
+
+    // the characters after a NUL are part of the lexical form
+    CHECK_THROWS_AS(no_discard_dummy = Literal::make_typed(std::string_view{"1\0", 2}, type_iri), InvalidNode);
+    CHECK_THROWS_AS(no_discard_dummy = Literal::make_typed(std::string_view{"5\0garbage", 9}, type_iri), InvalidNode);
+    // the parse of a text with few digits gives the error of the parser for the small type
+    CHECK_THROWS_WITH_AS(no_discard_dummy = Literal::make_typed("12a", type_iri), "http://www.w3.org/2001/XMLSchema#integer parsing error: found a, invalid for datatype", InvalidNode);
+}
+
 TEST_CASE("other int types serializing") {
     using namespace datatypes::xsd;
 
