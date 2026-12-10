@@ -2347,6 +2347,25 @@ TEST_CASE("an @context key with a json escape") {
     }
 }
 
+TEST_CASE("a term with a json escape in its key") {
+    // a key of the document matches a term if the two keys are equal without their json escapes
+    SUBCASE("a unicode escape in the context and in the document") {
+        jsonld_test_positive(R"({"@context": {"caf\u00e9": "http://ex/cafe"}, "@id": "http://ex/s", "caf\u00e9": "v"})",
+                             "<http://ex/s> <http://ex/cafe> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an escaped slash in the context and in the document") {
+        jsonld_test_positive(R"({"@context": {"http:\/\/ex\/p": {"@type": "@id"}}, "@id": "http://ex/s", "http:\/\/ex\/p": "http://ex/o"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an escaped slash only in the context") {
+        jsonld_test_positive(R"({"@context": {"http:\/\/ex\/p": {"@type": "@id"}}, "@id": "http://ex/s", "http://ex/p": "http://ex/o"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("an @context next to @set applies to the @set value") {
     // step 13.4.12 of the expansion expands the @set value with the active context of step 9
     SUBCASE("a node object") {
