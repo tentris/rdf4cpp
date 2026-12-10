@@ -2282,6 +2282,39 @@ TEST_CASE("an array in a nested @set") {
     }
 }
 
+TEST_CASE("an array wrapped in @set as a list item") {
+    // the expansion of {"@set": [...]} is the array. step 5.2.3 of the expansion appends each item of this array to the list.
+    SUBCASE("the only item of a @list") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@list": [{"@set": ["a", "b"]}]}})",
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"a\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l1 .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"b\" .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("between other items of a @list") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@list": ["x", {"@set": ["a", "b"]}, "y"]}})",
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"x\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l1 .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"a\" .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l2 .\n"
+                             "_:l2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"b\" .\n"
+                             "_:l2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l3 .\n"
+                             "_:l3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"y\" .\n"
+                             "_:l3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with a null in the array") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@list": [{"@set": ["a", null]}]}})",
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"a\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a property key with a json escape") {
     // the raw key of "http:\/\/ex\/p" keeps the escapes of the document, and simdjson finds a field by its raw key
     SUBCASE("in a node object with an @id that expands to nothing") {
