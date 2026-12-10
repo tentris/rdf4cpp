@@ -822,3 +822,18 @@ TEST_CASE("misc") {
         CHECK(Literal::make_typed<datatypes::xsd::Date>("2001-01-01Z") <= query);
     }
 }
+
+TEST_CASE("canonical form of duration seconds has no zero in front") {
+    using namespace rdf4cpp;
+
+    // https://www.w3.org/TR/xmlschema11-2/#f-duSecCanFragMap
+    // duSecondCanonicalFragmentMap writes the seconds as an unsigned decimal number with no zero in front
+    CHECK(Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT3S").lexical_form() == "PT3S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::DayTimeDuration>(std::chrono::milliseconds{500}).lexical_form() == "PT0.5S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::DayTimeDuration>(std::chrono::nanoseconds{3}).lexical_form() == "PT0.000000003S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::Duration>(std::make_pair(std::chrono::months{0}, std::chrono::milliseconds{500})).lexical_form() == "PT0.5S");
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::Duration>(std::make_pair(std::chrono::months{1}, std::chrono::nanoseconds{3})).lexical_form() == "P1MT0.000000003S");
+
+    // a value with two integer digits in the seconds
+    CHECK(Literal::make_typed_from_value<datatypes::xsd::DayTimeDuration>(std::chrono::milliseconds{-10500}).lexical_form() == "-PT10.5S");
+}
