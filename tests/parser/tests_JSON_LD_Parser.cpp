@@ -1513,7 +1513,7 @@ static constexpr bool simdjson_asserts_depth_limit = true;
 static constexpr bool simdjson_asserts_depth_limit = false;
 #endif
 
-TEST_CASE("a remote context nested too deep is an error" * doctest::skip(simdjson_asserts_depth_limit)) {
+TEST_CASE("a remote context nested too deep is an error") {
     // deep enough to overflow the stack if the check of the body had no depth bound
     static constexpr size_t depth = 1'000'000;
     std::map<std::string, std::string, std::less<>> const docs{{"http://ex/deep.jsonld", std::format(R"({{"@context": {{}}, "x": {}{}}})", std::string(depth, '['), std::string(depth, ']'))}};
@@ -1905,6 +1905,27 @@ TEST_CASE("a term with a keyword-like @reverse that another term uses before its
     CHECK(r.error_type == ParsingError::Type::BadSyntax);
 }
 
+TEST_CASE("a term with a keyword-like @reverse value does not break a later context") {
+    // B has no term definition. Each context definition gets its own map `defined` (5.12),
+    // so a later context does not visit B again and B is no cyclic IRI mapping there.
+    SUBCASE("the next context of a context array") {
+        jsonld_test_positive(R"({"@context": [{"B": {"@reverse": "@ignoreMe"}}, {"C": "http://ex/c"}], "@id": "http://ex/s", "C": "v"})",
+                             "<http://ex/s> <http://ex/c> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("the context of a nested node object") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}}, "@id": "http://ex/s", "http://ex/p": {"@context": {"C": "http://ex/c"}, "@id": "http://ex/o", "C": "v"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/o> <http://ex/c> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("the scoped context of a term in the same context") {
+        jsonld_test_positive(R"({"@context": {"B": {"@reverse": "@ignoreMe"}, "C": {"@id": "http://ex/c", "@context": {}}}, "@id": "http://ex/s", "C": "v"})",
+                             "<http://ex/s> <http://ex/c> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a reverse term that is needed by another term before its own definition") {
     // the definition of the reverse term has to be iterated to its end, the iterator is shared with the definition that needs it
     SUBCASE("in @reverse") {
@@ -2014,6 +2035,70 @@ TEST_CASE("a broken json atom is reported as broken json, not as a bare simdjson
     }
     SUBCASE("as null value") {
         check(R"({"@id": "http://ex/s", "http://ex/p": nul})");
+    }
+}
+
+TEST_CASE("broken json in the expansion is not reported as an invalid term definition") {
+    // the broken json is in a value of the node object, not in a term definition
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors.contains("broken json"));
+        CHECK_FALSE(r.errors.contains("term definition"));
+    };
+    SUBCASE("in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": @})");
+    }
+    SUBCASE("in a @list without an active property") {
+        check(R"([{"@id": "http://ex/s", "http://ex/p": "v"}, {"@list": [@]}])");
+    }
+    SUBCASE("in a keyword that is not used in a node object") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "@version": @})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": @}})");
+    }
+}
+
+TEST_CASE("a broken json atom in an unused value or a json literal is reported as broken json") {
+    // simdjson gives INCORRECT_TYPE for a broken atom, which does not tell the user that the json is malformed
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors != "");
+        CHECK_FALSE(r.errors.contains("INCORRECT_TYPE"));
+    };
+    SUBCASE("null in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": nul})");
+    }
+    SUBCASE("true in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": tru})");
+    }
+    SUBCASE("false in a term that is dropped") {
+        check(R"({"@id": "http://ex/s", "http://ex/p": "v", "x": fals})");
+    }
+    SUBCASE("in a json literal") {
+        check(R"({"@context": {"j": {"@id": "http://ex/j", "@type": "@json"}}, "@id": "http://ex/s", "j": {"a": nul}})");
+    }
+    SUBCASE("in a reverse term definition") {
+        check(R"({"@context": {"r": {"@reverse": "http://ex/r", "@language": nul}}, "@id": "http://ex/s", "http://ex/p": "v"})");
+    }
+}
+
+TEST_CASE("a @type array with an element that is no string is an invalid type value") {
+    SUBCASE("a number") {
+        auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "@type": ["http://ex/T", 1], "http://ex/p": "v"})", "http://ex/doc", {});
+        CHECK(r.errors == "invalid type value\n");
+        CHECK(r.quad_count == 0);
+    }
+    SUBCASE("a broken atom") {
+        auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "@type": [nul], "http://ex/p": "v"})", "http://ex/doc", {});
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK_FALSE(r.errors.contains("INCORRECT_TYPE"));
+        CHECK(r.quad_count == 0);
     }
 }
 
@@ -2154,6 +2239,49 @@ TEST_CASE("a node object with an @id that expands to nothing and a graph contain
     }
 }
 
+TEST_CASE("broken json in a duplicate key of a node object with an @id that expands to nothing") {
+    // the two values of a duplicate key have the same path. a node object that is not dropped reads both values.
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors.contains("broken json"));
+    };
+    SUBCASE("a broken atom in the second value") {
+        check(R"([{"@id": "@x", "http://ex/p": "v", "http://ex/p": tru}, {"@id": "http://ex/s", "http://ex/q": "w"}])");
+    }
+    SUBCASE("a broken atom in an array in the second value") {
+        check(R"([{"@id": "@x", "http://ex/p": "v", "http://ex/p": [tru]}, {"@id": "http://ex/s", "http://ex/q": "w"}])");
+    }
+}
+
+TEST_CASE("duplicate keys in an object below the node object") {
+    // in a nested object, a path finds only the first key with a given name. so parse reads the value of the first key
+    // one time for each duplicate key, and each read writes the strings of that value into the string buffer of simdjson again.
+    // the duplicate keys of the node object itself are found one after the other, so the flat document is the reference.
+    std::string const iri = "http://ex/" + std::string(10000, 'a');
+    auto const properties = [&](std::string_view key, std::string_view duplicate_value) {
+        std::string d = std::format(R"("{}": {{"@id": "http://ex/o", "{}": "v"}})", key, iri);
+        for (size_t i = 0; i < 10; ++i) {
+            d += std::format(R"(, "{}": {})", key, duplicate_value);
+        }
+        return d;
+    };
+    SUBCASE("@nest") {
+        auto const nested = parse_with_remote_documents(std::format(R"({{"@id": "http://ex/s", "@nest": {{{}}}}})", properties("http://ex/p", "1")), "http://ex/doc", {});
+        auto const flat = parse_with_remote_documents(std::format(R"({{"@id": "http://ex/s", {}}})", properties("http://ex/p", "1")), "http://ex/doc", {});
+        CHECK(nested.errors == flat.errors);
+        CHECK(nested.quads == flat.quads);
+    }
+    SUBCASE("@reverse") {
+        auto const nested = parse_with_remote_documents(std::format(R"({{"@id": "http://ex/s", "@reverse": {{{}}}}})", properties("http://ex/p", R"({"@id": "http://ex/x"})")), "http://ex/doc", {});
+        auto const flat = parse_with_remote_documents(std::format(R"({{"@context": {{"r": {{"@reverse": "http://ex/p"}}}}, "@id": "http://ex/s", {}}})", properties("r", R"({"@id": "http://ex/x"})")), "http://ex/doc", {});
+        CHECK(nested.errors == flat.errors);
+        CHECK(nested.quads == flat.quads);
+    }
+}
+
 TEST_CASE("an array in a nested @set") {
     // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
     SUBCASE("as the value of a property") {
@@ -2176,6 +2304,39 @@ TEST_CASE("an array in a nested @set") {
     }
 }
 
+TEST_CASE("an array wrapped in @set as a list item") {
+    // the expansion of {"@set": [...]} is the array. step 5.2.3 of the expansion appends each item of this array to the list.
+    SUBCASE("the only item of a @list") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@list": [{"@set": ["a", "b"]}]}})",
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"a\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l1 .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"b\" .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("between other items of a @list") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@list": ["x", {"@set": ["a", "b"]}, "y"]}})",
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"x\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l1 .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"a\" .\n"
+                             "_:l1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l2 .\n"
+                             "_:l2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"b\" .\n"
+                             "_:l2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:l3 .\n"
+                             "_:l3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"y\" .\n"
+                             "_:l3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with a null in the array") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@list": [{"@set": ["a", null]}]}})",
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"a\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
+                             "http://ex/doc");
+    }
+}
+
 TEST_CASE("a property key with a json escape") {
     // the raw key of "http:\/\/ex\/p" keeps the escapes of the document, and simdjson finds a field by its raw key
     SUBCASE("in a node object with an @id that expands to nothing") {
@@ -2186,6 +2347,43 @@ TEST_CASE("a property key with a json escape") {
     SUBCASE("in a node object") {
         jsonld_test_positive(R"({"@id": "http://ex/s", "http:\/\/ex\/p": "v"})",
                              "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("an @context key with a json escape") {
+    // the first character of the key is the json escape of "@". simdjson finds a field by its raw key, which keeps the escape.
+    SUBCASE("in a node object") {
+        jsonld_test_positive(R"({"\u0040context": {"@vocab": "http://ex/v/"}, "@id": "http://ex/s", "q": "v"})",
+                             "<http://ex/s> <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("in a nested node object") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"\u0040context": {"@vocab": "http://ex/v/"}, "@id": "http://ex/o", "q": "v"}})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n"
+                             "<http://ex/o> <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("with an invalid local context") {
+        jsonld_test_negative(R"({"\u0040context": 5, "@id": "http://ex/s", "http://ex/p": "v"})", "http://ex/doc");
+    }
+}
+
+TEST_CASE("a term with a json escape in its key") {
+    // a key of the document matches a term if the two keys are equal without their json escapes
+    SUBCASE("a unicode escape in the context and in the document") {
+        jsonld_test_positive(R"({"@context": {"caf\u00e9": "http://ex/cafe"}, "@id": "http://ex/s", "caf\u00e9": "v"})",
+                             "<http://ex/s> <http://ex/cafe> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an escaped slash in the context and in the document") {
+        jsonld_test_positive(R"({"@context": {"http:\/\/ex\/p": {"@type": "@id"}}, "@id": "http://ex/s", "http:\/\/ex\/p": "http://ex/o"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an escaped slash only in the context") {
+        jsonld_test_positive(R"({"@context": {"http:\/\/ex\/p": {"@type": "@id"}}, "@id": "http://ex/s", "http://ex/p": "http://ex/o"})",
+                             "<http://ex/s> <http://ex/p> <http://ex/o> .\n",
                              "http://ex/doc");
     }
 }
@@ -2228,6 +2426,62 @@ TEST_CASE("an @context next to @set applies to the @set value") {
                              "<http://ex/s> <http://ex/p> _:b0 .\n"
                              "_:b0 <http://ex/idx> _:b1 .\n"
                              "_:b1 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a nested @set with an array of strings") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@language": "de"}, "@set": {"@set": ["v", "w"]}}})",
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n"
+                             "<http://ex/s> <http://ex/p> \"w\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a nested @set with an array of node objects") {
+        jsonld_test_positive(R"({"@id": "http://ex/s", "http://ex/p": {"@context": {"@vocab": "http://ex/v/"}, "@set": {"@set": [{"q": "v"}]}}})",
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/v/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+}
+
+TEST_CASE("a type-scoped context does not apply to the value of @set or of a nested node object") {
+    // step 7 of the expansion reverts the type-scoped context for a map without @value. the values in this map use the previous context.
+    SUBCASE("a string value uses the type-scoped context") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": "v"})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\"@de .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a string in @set") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@set": "v"}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings in @set") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@set": ["v"]}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a node object in @set") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@set": {"http://ex/q": "v"}}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("a nested node object") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"http://ex/q": "v"}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> _:b0 .\n"
+                             "_:b0 <http://ex/q> \"v\" .\n",
+                             "http://ex/doc");
+    }
+    SUBCASE("an array of strings in @list") {
+        jsonld_test_positive(R"({"@context": {"T": {"@id": "http://ex/T", "@context": {"@language": "de"}}}, "@id": "http://ex/s", "@type": "T", "http://ex/p": {"@list": ["v"]}})",
+                             "<http://ex/s> <http://www.w3.org/1999/02/22-rdf-syntax-ns#type> <http://ex/T> .\n"
+                             "<http://ex/s> <http://ex/p> _:l0 .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> \"v\" .\n"
+                             "_:l0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .\n",
                              "http://ex/doc");
     }
 }
@@ -2427,13 +2681,21 @@ TEST_CASE("an unused scalar entry of a node object at the depth limit of simdjso
     CHECK(r.quads == "<http://ex/s> <http://ex/p> <http://ex/o> .\n<http://ex/o> <http://ex/q> \"v\" .\n");
 }
 
-TEST_CASE("an unused entry of a node object nested deeper than the depth limit of simdjson" * doctest::skip(simdjson_asserts_depth_limit)) {
+TEST_CASE("an unused entry of a node object nested deeper than the depth limit of simdjson") {
+    // with the development checks, simdjson asserts when it opens an array at its depth limit, so the parser stops there with a stack limit error.
     // without the development checks, the depth is only limited by stack_space_limit
     static constexpr size_t arrays = simdjson::DEFAULT_MAX_DEPTH + 10;
     std::string const open(arrays, '['), close(arrays, ']');
     auto const r = parse_with_remote_documents(R"({"@id": "http://ex/s", "x": )" + open + close + R"(, "http://ex/p": "v"})", "http://ex/doc", {});
-    CHECK(r.errors == "");
-    CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    CAPTURE(r.errors);
+    if constexpr (simdjson_asserts_depth_limit) {
+        CHECK(r.errors.starts_with("stack limit"));
+        CHECK(r.error_type == ParsingError::Type::LimitExceeded);
+        CHECK(r.quad_count == 0);
+    } else {
+        CHECK(r.errors == "");
+        CHECK(r.quads == "<http://ex/s> <http://ex/p> \"v\" .\n");
+    }
 }
 
 TEST_CASE("a term with a keyword-like value in a protected context is not protected") {
