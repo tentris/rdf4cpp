@@ -605,3 +605,30 @@ TEST_CASE("conversion") {
         }
     }
 }
+
+// true if the comparison does not compile, or if it compiles and the two values are not equal
+template<typename X, typename Y>
+bool unequal_or_not_comparable(X const &x, Y const &y) {
+    if constexpr (requires { { x == y } -> std::convertible_to<bool>; }) {
+        return !static_cast<bool>(x == y);
+    } else {
+        return true;
+    }
+}
+
+TEST_CASE_TEMPLATE("equality with an arithmetic value that is not an int", D, Dec, rdf4cpp::BigDecimal) {
+    // a conversion to int changes these values: 0.5 becomes 0, 5000000000 becomes 705032704
+    D const zero{std::string_view{"0"}};
+    D const low_bits{std::string_view{"705032704"}};
+    CHECK(unequal_or_not_comparable(zero, 0.5));
+    CHECK(unequal_or_not_comparable(0.5, zero));
+    CHECK(unequal_or_not_comparable(low_bits, 5'000'000'000LL));
+    CHECK(unequal_or_not_comparable(5'000'000'000LL, low_bits));
+
+    // an int compares by its value
+    D const five{std::string_view{"5"}};
+    CHECK(five == 5);
+    CHECK(5 == five);
+    CHECK(five != 6);
+    CHECK(zero == 0);
+}
