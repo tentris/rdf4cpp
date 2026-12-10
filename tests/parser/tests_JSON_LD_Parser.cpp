@@ -2234,6 +2234,32 @@ TEST_CASE("broken json in a duplicate key of a node object with an @id that expa
     }
 }
 
+TEST_CASE("duplicate keys in an object below the node object") {
+    // in a nested object, a path finds only the first key with a given name. so parse reads the value of the first key
+    // one time for each duplicate key, and each read writes the strings of that value into the string buffer of simdjson again.
+    // the duplicate keys of the node object itself are found one after the other, so the flat document is the reference.
+    std::string const iri = "http://ex/" + std::string(10000, 'a');
+    auto const properties = [&](std::string_view key, std::string_view duplicate_value) {
+        std::string d = std::format(R"("{}": {{"@id": "http://ex/o", "{}": "v"}})", key, iri);
+        for (size_t i = 0; i < 10; ++i) {
+            d += std::format(R"(, "{}": {})", key, duplicate_value);
+        }
+        return d;
+    };
+    SUBCASE("@nest") {
+        auto const nested = parse_with_remote_documents(std::format(R"({{"@id": "http://ex/s", "@nest": {{{}}}}})", properties("http://ex/p", "1")), "http://ex/doc", {});
+        auto const flat = parse_with_remote_documents(std::format(R"({{"@id": "http://ex/s", {}}})", properties("http://ex/p", "1")), "http://ex/doc", {});
+        CHECK(nested.errors == flat.errors);
+        CHECK(nested.quads == flat.quads);
+    }
+    SUBCASE("@reverse") {
+        auto const nested = parse_with_remote_documents(std::format(R"({{"@id": "http://ex/s", "@reverse": {{{}}}}})", properties("http://ex/p", R"({"@id": "http://ex/x"})")), "http://ex/doc", {});
+        auto const flat = parse_with_remote_documents(std::format(R"({{"@context": {{"r": {{"@reverse": "http://ex/p"}}}}, "@id": "http://ex/s", {}}})", properties("r", R"({"@id": "http://ex/x"})")), "http://ex/doc", {});
+        CHECK(nested.errors == flat.errors);
+        CHECK(nested.quads == flat.quads);
+    }
+}
+
 TEST_CASE("an array in a nested @set") {
     // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
     SUBCASE("as the value of a property") {
