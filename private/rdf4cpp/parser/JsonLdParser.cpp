@@ -304,6 +304,29 @@ namespace rdf4cpp::parser {
             co_return;
         }
 
+        if (std::holds_alternative<json_ld::ExpandedArray>(expanded)) {
+            auto& ar = std::get<json_ld::ExpandedArray>(expanded);
+            for (auto element : ar.array) {
+                co_yield std::ranges::elements_of(parse({
+                    .element = *element,
+                    .active_ctx = ar.active_context == nullptr ? p.active_ctx : *ar.active_context,
+                    .base_iri = p.base_iri,
+                    .active_graph = p.active_graph,
+                    .active_subject = p.active_subject,
+                    .active_property = p.active_property,
+                    .obj_out = p.obj_out,
+                    .is_top_level = p.is_top_level,
+                    .is_reverse = p.is_reverse,
+                    .is_json_literal = p.is_json_literal,
+                    .is_included = p.is_included,
+                }));
+                if (failed_) {
+                    co_return;
+                }
+            }
+            co_return;
+        }
+
         // 4
         if (std::holds_alternative<json_ld::StringLikeLiteralMapping>(expanded)) {
             if (p.is_included) {
@@ -409,9 +432,17 @@ namespace rdf4cpp::parser {
                     if (id.type == json_ld::IRIMappingType::None) {
                         // the node object is dropped, so its entries are never read and simdjson on-demand never checks them
                         if (!map.expanded_from_no_map) {
+                            struct PathSetEntry {
+                                json_ld::KeyPath const *path;
+
+                                auto operator<=>(const PathSetEntry &o) const noexcept {
+                                    return *path <=> *o.path;
+                                }
+                            };
+                            std::set<PathSetEntry> checked_paths;
                             for (auto const &entry : map.entries) {
                                 // an entry without a path holds values that expand_level already read
-                                if (entry.path.keys.empty()) {
+                                if (entry.path.keys.empty() || !checked_paths.emplace(&entry.path).second) {
                                     continue;
                                 }
                                 auto [ec, v] = try_get_field<simdjson::ondemand::value>(obj, entry.path);
@@ -755,7 +786,7 @@ namespace rdf4cpp::parser {
         }
         try {
             simdjson::ondemand::parser parser{};
-            auto c = parser.allocate(json_data_->size() * BufferSizeMult);
+            auto c = parser.allocate(json_data_->size() * json_ld::ContextParser::BufferSizeMult);
             if (c != simdjson::SUCCESS) {
                 co_yield fail(json_ld::make_error(ParsingError::Type::BadSyntax, "failed to allocate parser"));
                 co_return;

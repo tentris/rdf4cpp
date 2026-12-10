@@ -196,6 +196,10 @@ namespace rdf4cpp::parser::json_ld {
 
                     import_parser = simdjson::ondemand::parser{};
                     import_doc = simdjson::ondemand::document{};
+                    if (import_parser->allocate(resolved->data.size() * BufferSizeMult) != simdjson::SUCCESS) {
+                        result = std::unexpected{make_error(ParsingError::Type::BadSyntax, "failed to allocate parser")};
+                        return true;
+                    }
                     if (import_parser->iterate(resolved->data).get(*import_doc) != simdjson::SUCCESS) {
                         result = std::unexpected{make_error(ParsingError::Type::RemoteContext, "loading remote context failed")};
                         return true;
@@ -929,7 +933,7 @@ namespace rdf4cpp::parser::json_ld {
                         auto const colon_pos = std::string_view(p.term.key).substr(1).find(':');
                         if (colon_pos != std::string_view::npos) {
                             auto prefix = std::string_view(p.term.key).substr(0, colon_pos + 1);
-                            auto other_term = p.active_context.try_find_term(prefix);
+                            auto* other_term = p.active_context.try_find_term(prefix);
                             if (other_term != nullptr) {
                                 res = parse_context_term({
                                     .local_context = p.local_context,
@@ -946,6 +950,11 @@ namespace rdf4cpp::parser::json_ld {
                                 if (res.has_value()) {
                                     return res;
                                 }
+                                if (other_term->ignored) {
+                                    other_term = nullptr;
+                                }
+                            }
+                            if (other_term != nullptr) {
                                 p.term.iri_mapping = other_term->iri_mapping;
                                 p.term.iri_mapping.data.append(std::string_view(p.term.key).substr(colon_pos + 2));
                             } else {
@@ -1295,6 +1304,9 @@ namespace rdf4cpp::parser::json_ld {
         };
         simdjson::ondemand::parser parser{};
         simdjson::ondemand::document doc;
+        if (parser.allocate(json.size() * BufferSizeMult) != simdjson::SUCCESS) {
+            return make_error(ParsingError::Type::BadSyntax, "failed to allocate parser");
+        }
         if (parser.iterate(json).get(doc) != simdjson::SUCCESS) {
             return load_failed("loading remote context failed");
         }
@@ -1321,6 +1333,9 @@ namespace rdf4cpp::parser::json_ld {
 
     std::expected<Context, ContextParser::error_type> ContextParser::parse_local_context(simdjson::padded_string_view json, params::ParseContextParams p) {
         simdjson::ondemand::parser parser{};
+        if (parser.allocate(json.size() * BufferSizeMult) != simdjson::SUCCESS) {
+           return std::unexpected{make_error(ParsingError::Type::BadSyntax, "failed to allocate parser")};
+        }
         simdjson::ondemand::document doc;
         if (parser.iterate(json).get(doc) != simdjson::SUCCESS) {
             return std::unexpected{make_error(ParsingError::Type::RemoteContext, "loading remote context failed")};

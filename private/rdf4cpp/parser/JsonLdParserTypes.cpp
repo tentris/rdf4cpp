@@ -38,6 +38,17 @@ namespace rdf4cpp::parser {
         return terms.size() >= TermIndex::min_terms;
     }
 
+    void json_ld::ExpandedContext::splice_contexts(std::forward_list<Context> &to_splice) {
+        if (to_splice.empty()) {
+            return;
+        }
+        if (context_storage.empty()) {
+            context_storage = std::move(to_splice);
+            return;
+        }
+        context_storage.splice_after(context_storage.begin(), to_splice);
+    }
+
     json_ld::TermDefinition *json_ld::Context::try_find_term(std::string_view key) {
         auto i = find_term_position(key);
         if (i == TermIndex::not_found) {

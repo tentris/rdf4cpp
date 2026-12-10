@@ -135,6 +135,16 @@ namespace rdf4cpp::parser {
              */
             static std::optional<error_type> json_validation_result_to_error(simdjson::error_code ec, ParsingError::Type type = ParsingError::Type::BadSyntax, std::string_view message = "invalid term definition (broken json):");
 
+            /**
+             * Factor between the document size and the simdjson parser capacity.
+             * simdjson keeps one string buffer per document and advances it on every get_string and
+             * unescaped_key, without ever reusing the space. This parser reads the same fields again in
+             * every pass over an object, so the buffer has to hold the strings of the document several
+             * times over. Exceeding it writes past the buffer, the check for that is only compiled in
+             * with SIMDJSON_DEVELOPMENT_CHECKS.
+             */
+            static constexpr size_t BufferSizeMult = 5;
+
         private:
             /**
              * Iterates `ob` to its end and checks the json of all of its values with validate_json.
