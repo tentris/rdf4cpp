@@ -2217,6 +2217,23 @@ TEST_CASE("a node object with an @id that expands to nothing and a graph contain
     }
 }
 
+TEST_CASE("broken json in a duplicate key of a node object with an @id that expands to nothing") {
+    // the two values of a duplicate key have the same path. a node object that is not dropped reads both values.
+    auto const check = [](std::string doc) {
+        auto const r = parse_with_remote_documents(std::move(doc), "http://ex/doc", {});
+        CAPTURE(r.quads);
+        CAPTURE(r.errors);
+        CHECK(r.error_type == ParsingError::Type::BadSyntax);
+        CHECK(r.errors.contains("broken json"));
+    };
+    SUBCASE("a broken atom in the second value") {
+        check(R"([{"@id": "@x", "http://ex/p": "v", "http://ex/p": tru}, {"@id": "http://ex/s", "http://ex/q": "w"}])");
+    }
+    SUBCASE("a broken atom in an array in the second value") {
+        check(R"([{"@id": "@x", "http://ex/p": "v", "http://ex/p": [tru]}, {"@id": "http://ex/s", "http://ex/q": "w"}])");
+    }
+}
+
 TEST_CASE("an array in a nested @set") {
     // the expansion of {"@set": {"@set": [...]}} is the inner array. parse iterates this array from the current position of the iterator.
     SUBCASE("as the value of a property") {
