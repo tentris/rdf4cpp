@@ -104,9 +104,19 @@ void check_specialized_storage_usage(NS &node_storage, std::array<typename T::cp
 TEST_CASE_TEMPLATE("NodeStorage specialization big positive numbers", T,
                    xsd::Long, xsd::Integer, xsd::PositiveInteger,
                    xsd::NonNegativeInteger, xsd::Decimal) {
+    static constexpr auto make = [](xsd::Long::cpp_type v) {
+        if constexpr (rdf4cpp::util::IsPrecisionVariant<typename T::cpp_type>) {
+            return typename T::cpp_type{typename T::cpp_type::small_type{v}};
+        }
+        else {
+            return typename T::cpp_type{v};
+        }
+    };
+
     std::array<typename T::cpp_type, 2> const test_values{
-            static_cast<typename T::cpp_type>(std::numeric_limits<xsd::Long::cpp_type>::max()),
-            static_cast<typename T::cpp_type>(std::numeric_limits<xsd::Long::cpp_type>::max() - 10)};
+           make(std::numeric_limits<xsd::Long::cpp_type>::max()),
+           make(std::numeric_limits<xsd::Long::cpp_type>::max() - 10)
+    };
 
     check_specialized_storage_usage<T>(syncns, test_values);
     check_specialized_storage_usage<T>(unsyncns, test_values);

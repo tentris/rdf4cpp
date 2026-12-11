@@ -35,6 +35,11 @@ namespace rdf4cpp {
             NotDefined,  // aka NotANumber
         };
 
+        enum struct DivUnderflowMode {
+            Round,
+            Error,
+        };
+
         template<typename T>
         concept BigDecimalBaseType = std::numeric_limits<T>::is_specialized && !std::floating_point<T>;
 
@@ -43,6 +48,7 @@ namespace rdf4cpp {
         struct BigDecimal {
             // the entire class is loosely based on OpenJDKs BigDecimal: https://github.com/AdoptOpenJDK/openjdk-jdk11/blob/master/src/java.base/share/classes/java/math/BigDecimal.java
 
+            using UnscaledValue_type = UnscaledValue_t;
         private:
             UnscaledValue_t unscaled_value;
             Exponent_t exponent;
@@ -59,6 +65,21 @@ namespace rdf4cpp {
                 }
             }
 
+            /**
+             * checks |value| < base^n without the computation of base^n.
+             * for an unbounded UnscaledValue_t, pow_checked computes base^n completely, which needs n * log2(base) bits.
+             * |value| < 2^bits(value) <= 8^n < base^n if bits(value) <= 3 * n.
+             * @param value must not be 0
+             * @return true if |value| < base^n is certain, false if it is not known
+             */
+            static constexpr bool below_pow_of_base(UnscaledValue_t const &value, Exponent_t n) noexcept {
+                if constexpr (std::numeric_limits<UnscaledValue_t>::is_bounded) {
+                    return false;  // pow_checked of a bounded type stops at the first overflow
+                } else {
+                    return boost::multiprecision::msb(abs(value)) < 3 * static_cast<uint64_t>(n);
+                }
+            }
+
         public:
             constexpr BigDecimal() noexcept : BigDecimal{0, 0} {
             }
@@ -71,6 +92,14 @@ namespace rdf4cpp {
              */
             constexpr BigDecimal(UnscaledValue_t const &unscaled_value, Exponent_t exponent) noexcept
                 : unscaled_value(unscaled_value), exponent(exponent) {
+            }
+
+            template<typename U, typename E>
+            explicit BigDecimal(BigDecimal<U, E> const & v) : unscaled_value(0), exponent(0) {
+                if (detail::cast_checked<OverflowMode::Checked>(v.get_unscaled_value(), unscaled_value) ||
+                    detail::cast_checked<OverflowMode::Checked>(v.get_exponent(), exponent)) {
+                    throw InvalidNode{"http://www.w3.org/2001/XMLSchema#decimal cast error: not representable"};
+                }
             }
 
             /**
@@ -115,7 +144,7 @@ namespace rdf4cpp {
                     auto n = c - '0';
                     UnscaledValue_t next_unscaled;
                     if (detail::mul_checked<OverflowMode::Checked>(unscaled_value, UnscaledValue_t{base}, next_unscaled)
-                        || detail::add_checked<OverflowMode::Checked>(next_unscaled, UnscaledValue_t{n}, next_unscaled)) {
+                        || detail::sub_checked<OverflowMode::Checked>(next_unscaled, UnscaledValue_t{n}, next_unscaled)) {  // accumulate negative, the negative range is larger
                         if (decimal && n == 0) {
                             overflow_decimal = true;
                             continue;
@@ -135,11 +164,8 @@ namespace rdf4cpp {
                     // xsd:decimal requires at least one digit, rejects "", "-", "."
                     throw InvalidNode{"http://www.w3.org/2001/XMLSchema#decimal parsing error: no digits found"};
                 }
-                if (unscaled_value == 0) {
-                    neg = false;
-                }
-                if (neg) {
-                    unscaled_value = -unscaled_value;
+                if (!neg && detail::sub_checked<OverflowMode::Checked>(UnscaledValue_t{0}, unscaled_value, unscaled_value)) {
+                    throw InvalidNode{"http://www.w3.org/2001/XMLSchema#decimal parsing error: unscaled_value overflow"};
                 }
             }
 
@@ -361,7 +387,7 @@ namespace rdf4cpp {
                 return false;
             }
 
-            template<OverflowMode m>
+            template<OverflowMode m, DivUnderflowMode dlm>
             constexpr bool div(BigDecimal const &other, Exponent_t max_scale_increase, RoundingMode mode, BigDecimal &result) const noexcept {
                 if (this->unscaled_value == 0) {
                     result = BigDecimal{0, 0};
@@ -395,7 +421,7 @@ namespace rdf4cpp {
                     // next digit (|rem| * base) / |div| and remainder (|rem| * base) % |div| of the long division,
                     // computed by repeated addition, because |rem| * base (or even |div|) might not fit
                     UnscaledValue_t const r0 = abs(rem);
-                    UnscaledValue_t const step = abs(div < 0 ? div + r0 : div - r0);  // |div| - |rem|
+                    UnscaledValue_t const step = abs(div < 0 ? UnscaledValue_t{div + r0} : UnscaledValue_t{div - r0});  // |div| - |rem|
                     UnscaledValue_t r = r0;
                     UnscaledValue_t digit = 0;
                     for (uint32_t i = 1; i < base; ++i) {
@@ -406,11 +432,17 @@ namespace rdf4cpp {
                             r += r0;
                         }
                     }
-                    // stop adding digits (and round) once the next one does not fit anymore
+                    // stop adding digits once the next one does not fit anymore
                     UnscaledValue_t next_res;
                     if (detail::mul_checked<OverflowMode::Checked>(res, UnscaledValue_t{base}, next_res)
-                        || detail::add_checked<OverflowMode::Checked>(next_res, neg ? -digit : digit, next_res))
-                        break;
+                        || detail::add_checked<OverflowMode::Checked>(next_res, neg ? -digit : digit, next_res)) {
+                        if constexpr (dlm == DivUnderflowMode::Round) {
+                            break;
+                        }
+                        else {
+                            return true;
+                        }
+                    }
                     ++ex;
                     res = next_res;
                     rem = rem < 0 ? -r : r;
@@ -599,7 +631,7 @@ namespace rdf4cpp {
             [[nodiscard]] constexpr BigDecimal div(BigDecimal const &other, Exponent_t max_scale_increase, RoundingMode mode = RoundingMode::Floor) const noexcept {
                 BigDecimal res{0, 0};  // single return object, so NRVO applies (gcc -Werror=nrvo)
                 if (other.unscaled_value != 0)  // division by 0 is undefined behavior (cpp_int throws)
-                    div<OverflowMode::UndefinedBehavior>(other, max_scale_increase, mode, res);
+                    div<OverflowMode::UndefinedBehavior, DivUnderflowMode::Round>(other, max_scale_increase, mode, res);
                 return res;
             }
 
@@ -611,11 +643,12 @@ namespace rdf4cpp {
              * @param mode rounding mode to use
              * @return
              */
+            template<DivUnderflowMode dlm = DivUnderflowMode::Round>
             [[nodiscard]] constexpr std::expected<BigDecimal, DecimalError> div_checked(BigDecimal const &other, Exponent_t max_scale_increase, RoundingMode mode = RoundingMode::Floor) const noexcept {
                 if (other.unscaled_value == 0)
                     return std::unexpected(DecimalError::NotDefined);
                 BigDecimal res{0};
-                if (div<OverflowMode::Checked>(other, max_scale_increase, mode, res))
+                if (div<OverflowMode::Checked, dlm>(other, max_scale_increase, mode, res))
                     return std::unexpected(DecimalError::Overflow);
                 return res;
             }
@@ -665,6 +698,17 @@ namespace rdf4cpp {
              */
             [[nodiscard]] constexpr BigDecimal round(RoundingMode mode = RoundingMode::Round) const noexcept {
                 BigDecimal res{0, 0};
+                if (unscaled_value == 0) {
+                    return res;
+                }
+                if constexpr (!std::numeric_limits<UnscaledValue_t>::is_bounded) {
+                    // |2 * unscaled_value| < base^exponent: |*this| < 0.5 and the result is 0 or +-1, without the computation of base^exponent
+                    if (unscaled_value != 0 && below_pow_of_base(UnscaledValue_t{unscaled_value * 2}, exponent)) {
+                        if (round_away_from_zero(!positive(), false, mode))
+                            res = BigDecimal{positive() ? 1 : -1, 0};
+                        return res;
+                    }
+                }
                 UnscaledValue_t v{0};
                 if (detail::pow_checked<OverflowMode::Checked>(UnscaledValue_t{base}, exponent, v)) {
                     // base^exponent does not fit while unscaled_value does, so |*this| < 1 and the result is 0 or +-1.
@@ -730,12 +774,16 @@ namespace rdf4cpp {
                 // if one of the decimals is 0, skip and compare directly (0*base^e is 0 for all e)
                 if (t != 0 && o != 0) {
                     if (this->exponent > other.exponent) {
+                        if (below_pow_of_base(t, this->exponent - other.exponent))
+                            return this->positive() ? std::strong_ordering::less : std::strong_ordering::greater;  // |t| < base^gap <= |o| * base^gap
                         UnscaledValue_t b{base};
                         if (detail::pow_checked<OverflowMode::Checked>(b, this->exponent - other.exponent, b))
                             return this->positive() ? std::strong_ordering::less : std::strong_ordering::greater;  // t does fit into the same precision, while o does not
                         if (detail::mul_checked<OverflowMode::Checked>(o, b, o))
                             return this->positive() ? std::strong_ordering::less : std::strong_ordering::greater;  // t does fit into the same precision, while o does not
                     } else if (this->exponent < other.exponent) {
+                        if (below_pow_of_base(o, other.exponent - this->exponent))
+                            return this->positive() ? std::strong_ordering::greater : std::strong_ordering::less;  // |o| < base^gap <= |t| * base^gap
                         UnscaledValue_t b{base};
                         if (detail::pow_checked<OverflowMode::Checked>(b, other.exponent - this->exponent, b))
                             return this->positive() ? std::strong_ordering::greater : std::strong_ordering::less;  // o does fit into the same precision, while t does not
@@ -827,16 +875,29 @@ namespace rdf4cpp {
              * and with at least one digit on each side of the point (5.0, 0.5).
              * @return false if the writer ran out of space
              */
-            bool serialize(writer::BufWriterParts const writer) const noexcept requires (IntegralExt<UnscaledValue_t>) {
+            bool serialize(writer::BufWriterParts const writer) const noexcept(IntegralExt<UnscaledValue_t>) {
                 UnscaledValue_t v = unscaled_value;
                 Exponent_t frac = exponent;
                 normalize(v, frac);  // strips trailing fractional zeros, e.g. 5.100 -> 5.1, so frac is the exact number of fractional digits
 
                 // all digits of |v| as text, the point is inserted by writing two slices of this
-                std::array<char, std::numeric_limits<UnscaledValue_t>::digits10 + 2> buf;  // +1 digit, +1 sign
-                auto const res = boost::charconv::to_chars(buf.data(), buf.data() + buf.size(), v);
-                RDF4CPP_ASSERT(res.ec == std::errc{});
-                std::string_view const digits{buf.data() + (v < 0), res.ptr};  // skip the sign, it is written separately
+                std::conditional_t<IntegralExt<UnscaledValue_t>,
+                    std::array<char, std::numeric_limits<UnscaledValue_t>::digits10 + 2>, // +1 digit, +1 sign
+                    std::string> buf;
+                std::string_view digits;
+
+                if constexpr (IntegralExt<UnscaledValue_t>) {
+                    auto const res = boost::charconv::to_chars(buf.data(), buf.data() + buf.size(), v);
+                    RDF4CPP_ASSERT(res.ec == std::errc{});
+                    digits = std::string_view{buf.data() + (v < 0), res.ptr};  // skip the sign, it is written separately
+                }
+                else {
+                    buf = v.str();
+                    digits = buf;
+                    if (v < 0) {  // skip the sign, it is written separately
+                        digits = digits.substr(1);
+                    }
+                }
 
                 size_t const num_integral_digits = digits.size() > frac ? digits.size() - frac : 0;  // digits left of the point, 0 if |value| < 1
 
@@ -868,8 +929,8 @@ namespace rdf4cpp {
              * conversion to a string
              * @return
              */
-            [[nodiscard]] explicit operator std::string() const noexcept requires (IntegralExt<UnscaledValue_t>) {
-                return writer::StringWriter::oneshot([this](auto &w) noexcept { return serialize(w); });
+            [[nodiscard]] explicit operator std::string() const noexcept {
+                return writer::StringWriter::oneshot([this](auto &w) noexcept { return this->serialize(w); });
             }
 
             /**
@@ -929,6 +990,7 @@ namespace rdf4cpp {
     }  // namespace util
 
     using Decimal128 = util::BigDecimal<>;
+    using BigDecimal = util::BigDecimal<BigInt>;
 }  // namespace rdf4cpp
 
 #ifndef DOXYGEN_PARSER
@@ -963,7 +1025,7 @@ public:
     static constexpr bool has_denorm_loss = false;
     static constexpr std::float_round_style round_style = std::round_toward_zero;
     static constexpr bool is_iec559 = false;
-    static constexpr bool is_bounded = true;
+    static constexpr bool is_bounded = numeric_limits<UnscaledValue_t>::is_bounded;
     static constexpr bool is_modulo = false;
     static constexpr int digits = numeric_limits<UnscaledValue_t>::digits;
     static constexpr int digits10 = numeric_limits<UnscaledValue_t>::digits10;

@@ -777,6 +777,23 @@ TEST_CASE("arithmetic") {
     CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("P4Y") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P2Y")) == Literal::make_typed<datatypes::xsd::Decimal>("2"));
 }
 
+TEST_CASE("duration division matches decimal division") {
+    using namespace rdf4cpp;
+
+    // XPath defines the division of two durations as op:numeric-divide of two xs:decimal values
+    // https://www.w3.org/TR/xpath-functions-31/#func-divide-dayTimeDuration-by-dayTimeDuration
+    // https://www.w3.org/TR/xpath-functions-31/#func-divide-yearMonthDuration-by-yearMonthDuration
+
+    // 8640000000000000001 ns / 3 ns: the quotient has 20 fractional digits, as the quotient of the xs:decimal values
+    CHECK((Literal::make_typed<datatypes::xsd::DayTimeDuration>("P100000DT0.000000001S") / Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT0.000000003S")) == Literal::make_typed<datatypes::xsd::Decimal>("2880000000000000000.33333333333333333333"));
+    // -1 / 3: the quotient has the same last digit as the quotient of the xs:decimal values
+    CHECK((Literal::make_typed<datatypes::xsd::DayTimeDuration>("-PT1S") / Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT3S")) == Literal::make_typed<datatypes::xsd::Decimal>("-0.33333333333333333333"));
+    CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("-P1M") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P3M")) == Literal::make_typed<datatypes::xsd::Decimal>("-0.33333333333333333333"));
+    // a division by zero gives no value
+    CHECK((Literal::make_typed<datatypes::xsd::DayTimeDuration>("P1D") / Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT0S")).null());
+    CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("P1Y") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P0M")).null());
+}
+
 TEST_CASE("misc") {
     using namespace rdf4cpp;
 
