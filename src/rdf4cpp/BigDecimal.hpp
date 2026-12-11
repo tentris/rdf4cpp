@@ -65,6 +65,21 @@ namespace rdf4cpp {
                 }
             }
 
+            /**
+             * checks |value| < base^n without the computation of base^n.
+             * for an unbounded UnscaledValue_t, pow_checked computes base^n completely, which needs n * log2(base) bits.
+             * |value| < 2^bits(value) <= 8^n < base^n if bits(value) <= 3 * n.
+             * @param value must not be 0
+             * @return true if |value| < base^n is certain, false if it is not known
+             */
+            static constexpr bool below_pow_of_base(UnscaledValue_t const &value, Exponent_t n) noexcept {
+                if constexpr (std::numeric_limits<UnscaledValue_t>::is_bounded) {
+                    return false;  // pow_checked of a bounded type stops at the first overflow
+                } else {
+                    return boost::multiprecision::msb(abs(value)) < 3 * static_cast<uint64_t>(n);
+                }
+            }
+
         public:
             constexpr BigDecimal() noexcept : BigDecimal{0, 0} {
             }
@@ -683,6 +698,17 @@ namespace rdf4cpp {
              */
             [[nodiscard]] constexpr BigDecimal round(RoundingMode mode = RoundingMode::Round) const noexcept {
                 BigDecimal res{0, 0};
+                if (unscaled_value == 0) {
+                    return res;
+                }
+                if constexpr (!std::numeric_limits<UnscaledValue_t>::is_bounded) {
+                    // |2 * unscaled_value| < base^exponent: |*this| < 0.5 and the result is 0 or +-1, without the computation of base^exponent
+                    if (unscaled_value != 0 && below_pow_of_base(UnscaledValue_t{unscaled_value * 2}, exponent)) {
+                        if (round_away_from_zero(!positive(), false, mode))
+                            res = BigDecimal{positive() ? 1 : -1, 0};
+                        return res;
+                    }
+                }
                 UnscaledValue_t v{0};
                 if (detail::pow_checked<OverflowMode::Checked>(UnscaledValue_t{base}, exponent, v)) {
                     // base^exponent does not fit while unscaled_value does, so |*this| < 1 and the result is 0 or +-1.
@@ -748,12 +774,16 @@ namespace rdf4cpp {
                 // if one of the decimals is 0, skip and compare directly (0*base^e is 0 for all e)
                 if (t != 0 && o != 0) {
                     if (this->exponent > other.exponent) {
+                        if (below_pow_of_base(t, this->exponent - other.exponent))
+                            return this->positive() ? std::strong_ordering::less : std::strong_ordering::greater;  // |t| < base^gap <= |o| * base^gap
                         UnscaledValue_t b{base};
                         if (detail::pow_checked<OverflowMode::Checked>(b, this->exponent - other.exponent, b))
                             return this->positive() ? std::strong_ordering::less : std::strong_ordering::greater;  // t does fit into the same precision, while o does not
                         if (detail::mul_checked<OverflowMode::Checked>(o, b, o))
                             return this->positive() ? std::strong_ordering::less : std::strong_ordering::greater;  // t does fit into the same precision, while o does not
                     } else if (this->exponent < other.exponent) {
+                        if (below_pow_of_base(o, other.exponent - this->exponent))
+                            return this->positive() ? std::strong_ordering::greater : std::strong_ordering::less;  // |o| < base^gap <= |t| * base^gap
                         UnscaledValue_t b{base};
                         if (detail::pow_checked<OverflowMode::Checked>(b, other.exponent - this->exponent, b))
                             return this->positive() ? std::strong_ordering::greater : std::strong_ordering::less;  // o does fit into the same precision, while t does not

@@ -695,4 +695,35 @@ TEST_CASE("PrecisionVariant") {
             CHECK(lit.lexical_form() == s);
         }
     }
+
+    SUBCASE("comparison and round with a large exponent gap") {
+        // the exponents of the operands differ by about 2^22, but the comparison and round do not compute 10^(2^22).
+        // That computation takes about 1 s. A comparison or round without it takes some microseconds.
+        using Seconds = std::chrono::duration<double>;
+        auto constexpr time_limit = std::chrono::milliseconds{200};
+        D::cpp_type const tiny{Small{Int128{1}, 1u << 22}};  // 10^-(2^22)
+        D::cpp_type const big{Big{huge}};
+        D::cpp_type const tiny_big{Big{boost::multiprecision::pow(BigInt{3}, 128), (1u << 22) + 128}};  // 3^128 * 10^-(2^22 + 128), less than 0.5
+        REQUIRE(dtl::holds_alternative<Small>(tiny));
+        REQUIRE(dtl::holds_alternative<Big>(big));
+        REQUIRE(dtl::holds_alternative<Big>(tiny_big));
+        auto start = std::chrono::steady_clock::now();
+        auto const tiny_order = D::compare(tiny, big);
+        Seconds const tiny_order_time = std::chrono::steady_clock::now() - start;
+        start = std::chrono::steady_clock::now();
+        auto const big_order = D::compare(big, tiny);
+        Seconds const big_order_time = std::chrono::steady_clock::now() - start;
+        start = std::chrono::steady_clock::now();
+        auto const rounded = D::round(tiny_big);
+        Seconds const round_time = std::chrono::steady_clock::now() - start;
+        CHECK(std::is_lt(tiny_order));
+        CHECK(std::is_gt(big_order));
+        REQUIRE(rounded.has_value());
+        CHECK(*rounded == 0);
+        INFO("compare(tiny, big) took " << tiny_order_time.count() << " s, compare(big, tiny) took " << big_order_time.count()
+                                        << " s, round(tiny_big) took " << round_time.count() << " s");
+        CHECK(tiny_order_time < time_limit);
+        CHECK(big_order_time < time_limit);
+        CHECK(round_time < time_limit);
+    }
 }
