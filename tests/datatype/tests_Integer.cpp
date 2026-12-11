@@ -30,6 +30,9 @@ TEST_CASE("integer numeric_limits") {
     static_assert(L::digits == BL::digits);
     static_assert(L::radix == BL::radix);
     static_assert(std::same_as<decltype(L::max()), T>);
+    static_assert(L::is_exact);
+    static_assert(!L::is_bounded);
+    // check if these functions are defined correctly
     CHECK(L::max() == T{BL::max()});
     CHECK(L::min() == T{BL::min()});
     CHECK(L::lowest() == T{BL::lowest()});

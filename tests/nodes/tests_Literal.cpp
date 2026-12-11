@@ -422,7 +422,7 @@ TEST_CASE("Literal - casting") {
             auto const lit2 = lit1.template cast<Decimal>();
             CHECK(!lit2.null());
             CHECK_EQ(lit2.datatype(), IRI{Decimal::identifier});
-            CHECK_EQ(lit2.template value<Decimal>(), 0.0);
+            CHECK_EQ(lit2.template value<Decimal>(), 0);
         }
 
         SUBCASE("float") {

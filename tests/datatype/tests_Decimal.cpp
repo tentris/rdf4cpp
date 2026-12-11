@@ -28,7 +28,10 @@ TEST_CASE("decimal numeric_limits") {
     static_assert(L::is_bounded == BL::is_bounded);
     static_assert(L::digits == BL::digits);
     static_assert(L::radix == BL::radix);
+    static_assert(L::is_exact);
+    static_assert(!L::is_bounded);
     static_assert(std::same_as<decltype(L::max()), T>);
+    // check if these functions are defined correctly
     CHECK(L::max() == T{BL::max()});
     CHECK(L::min() == T{BL::min()});
     CHECK(L::lowest() == T{BL::lowest()});
@@ -254,9 +257,9 @@ TEST_CASE("decimal limits") {
         CHECK((Literal::make_typed<Decimal>("7000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("2333333333333333333.33333333333333333333"));
         CHECK((Literal::make_typed<Decimal>("10000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("3333333333333333333.33333333333333333333"));
         CHECK((Literal::make_typed<Decimal>("1000000000000000000") / Literal::make_typed<Decimal>("3")) == Literal::make_typed<Decimal>("333333333333333333.33333333333333333333"));
-        CHECK(!(Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min()) / Literal::make_typed<Decimal>("-1")).null());
+        CHECK((Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type::small_type>::min()) / Literal::make_typed<Decimal>("-1")) == Literal::make_typed<Decimal>("170141183460469231731687303715884105728.0"));
         CHECK((Literal::make_typed<Integer>("10000000000000000000") / Literal::make_typed<Integer>("3")) == Literal::make_typed<Decimal>("3333333333333333333.33333333333333333333"));
-        CHECK(!(Literal::make_typed_from_value<Integer>(std::numeric_limits<Integer::cpp_type>::min()) / Literal::make_typed<Integer>("-1")).null());
+        CHECK((Literal::make_typed_from_value<Integer>(std::numeric_limits<Integer::cpp_type::small_type>::min()) / Literal::make_typed<Integer>("-1")) == Literal::make_typed<Decimal>("170141183460469231731687303715884105728.0"));
     }
     SUBCASE("cast") {
         CHECK(!Literal::make_typed_from_value<Double>(1.8e38).cast<Decimal>().null());
@@ -266,7 +269,7 @@ TEST_CASE("decimal limits") {
         CHECK(Literal::make_typed_from_value<Float>(-std::numeric_limits<float>::infinity()).cast<Decimal>().null());
     }
     SUBCASE("unm") {
-        CHECK(!(-Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type>::min())).null());
+        CHECK((-Literal::make_typed_from_value<Decimal>(std::numeric_limits<Decimal::cpp_type::small_type>::min())) == Literal::make_typed<Decimal>("170141183460469231731687303715884105728.0"));
     }
     SUBCASE("compare") {
         CHECK(Literal::make_typed<Decimal>("-0.00000000000000000000000000000000000001") > Literal::make_typed<Decimal>("-17014118346046923173168730371588410572"));
@@ -727,3 +730,21 @@ TEST_CASE("PrecisionVariant") {
         CHECK(round_time < time_limit);
     }
 }
+
+template<typename A, typename B>
+concept HasLess = requires(A a, B b)
+{
+    a < b;
+};
+template<typename A, typename B>
+concept HasEq = requires(A a, B b)
+{
+    a == b;
+};
+
+static_assert(HasLess<util::PrecisionVariant<Decimal128, BigDecimal>, int>);
+static_assert(!HasLess<util::PrecisionVariant<Decimal128, BigDecimal>, int16_t>);
+static_assert(!HasLess<util::PrecisionVariant<Decimal128, BigDecimal>, double>);
+static_assert(HasEq<util::PrecisionVariant<Decimal128, BigDecimal>, int>);
+static_assert(!HasEq<util::PrecisionVariant<Decimal128, BigDecimal>, int16_t>);
+static_assert(!HasEq<util::PrecisionVariant<Decimal128, BigDecimal>, double>);

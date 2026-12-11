@@ -25,31 +25,12 @@ namespace dice::template_library {
     }
 
     template<size_t ix, typename T, typename U>
-    [[nodiscard]] constexpr std::variant_alternative_t<ix, variant2<T, U>> &get(rdf4cpp::util::PrecisionVariant<T, U> &var) {
-        return get<ix>(var.value_);
-    }
-
-    template<size_t ix, typename T, typename U>
     [[nodiscard]] constexpr std::variant_alternative_t<ix, variant2<T, U>> const &&get(rdf4cpp::util::PrecisionVariant<T, U> const &&var) {
         return get<ix>(std::move(var.value_));
     }
 
     template<size_t ix, typename T, typename U>
-    [[nodiscard]] constexpr std::variant_alternative_t<ix, variant2<T, U>> &&get(rdf4cpp::util::PrecisionVariant<T, U> &&var) { // NOLINT(*-rvalue-reference-param-not-moved)
-        return get<ix>(std::move(var.value_));
-    }
-
-    template<size_t ix, typename T, typename U>
     [[nodiscard]] constexpr std::variant_alternative_t<ix, variant2<T, U>> const *get_if(rdf4cpp::util::PrecisionVariant<T, U> const *var) noexcept {
-        if (var == nullptr) {
-            return nullptr;
-        }
-
-        return get_if<ix>(&var->value_);
-    }
-
-    template<size_t ix, typename T, typename U>
-    [[nodiscard]] constexpr std::variant_alternative_t<ix, variant2<T, U>> *get_if(rdf4cpp::util::PrecisionVariant<T, U> *var) noexcept {
         if (var == nullptr) {
             return nullptr;
         }
@@ -64,31 +45,12 @@ namespace dice::template_library {
     }
 
     template<typename X, typename T, typename U>
-    [[nodiscard]] constexpr X &get(rdf4cpp::util::PrecisionVariant<T, U> &var) {
-        return get<X>(var.value_);
-    }
-
-    template<typename X, typename T, typename U>
     [[nodiscard]] constexpr X const &&get(rdf4cpp::util::PrecisionVariant<T, U> const &&var) {
         return get<X>(std::move(var.value_));
     }
 
     template<typename X, typename T, typename U>
-    [[nodiscard]] constexpr X &&get(rdf4cpp::util::PrecisionVariant<T, U> &&var) { // NOLINT(*-rvalue-reference-param-not-moved)
-        return get<X>(std::move(var.value_));
-    }
-
-    template<typename X, typename T, typename U>
     [[nodiscard]] constexpr X const *get_if(rdf4cpp::util::PrecisionVariant<T, U> const *var) noexcept {
-        if (var == nullptr) {
-            return nullptr;
-        }
-
-        return get_if<X>(&var->value_);
-    }
-
-    template<typename X, typename T, typename U>
-    [[nodiscard]] constexpr X *get_if(rdf4cpp::util::PrecisionVariant<T, U> *var) noexcept {
         if (var == nullptr) {
             return nullptr;
         }
@@ -109,17 +71,7 @@ namespace dice::template_library {
     }
 
     template<typename F, typename T, typename U>
-    constexpr decltype(auto) visit(F &&visitor, rdf4cpp::util::PrecisionVariant<T, U> &var) {
-        return visit(std::forward<F>(visitor), var.value_);
-    }
-
-    template<typename F, typename T, typename U>
     constexpr decltype(auto) visit(F &&visitor, rdf4cpp::util::PrecisionVariant<T, U> const &&var) {
-        return visit(std::forward<F>(visitor), std::move(var.value_));
-    }
-
-    template<typename F, typename T, typename U>
-    constexpr decltype(auto) visit(F &&visitor, rdf4cpp::util::PrecisionVariant<T, U> &&var) { // NOLINT(*-rvalue-reference-param-not-moved)
         return visit(std::forward<F>(visitor), std::move(var.value_));
     }
 }
@@ -137,29 +89,17 @@ namespace rdf4cpp::util {
         template<size_t ix, typename T, typename U>
         friend constexpr std::variant_alternative_t<ix, dice::template_library::variant2<T, U>> const &dice::template_library::get(PrecisionVariant<T, U> const &var);
         template<size_t ix, typename T, typename U>
-        friend constexpr std::variant_alternative_t<ix, dice::template_library::variant2<T, U>> &dice::template_library::get(PrecisionVariant<T, U> &var);
-        template<size_t ix, typename T, typename U>
         friend constexpr std::variant_alternative_t<ix, dice::template_library::variant2<T, U>> const &&dice::template_library::get(PrecisionVariant<T, U> const &&var);
         template<size_t ix, typename T, typename U>
-        friend constexpr std::variant_alternative_t<ix, dice::template_library::variant2<T, U>> &&dice::template_library::get(PrecisionVariant<T, U> &&var);
-        template<size_t ix, typename T, typename U>
         friend constexpr std::variant_alternative_t<ix, dice::template_library::variant2<T, U>> const *dice::template_library::get_if(PrecisionVariant<T, U> const *var) noexcept;
-        template<size_t ix, typename T, typename U>
-        friend constexpr std::variant_alternative_t<ix, dice::template_library::variant2<T, U>> *dice::template_library::get_if(PrecisionVariant<T, U> *var) noexcept;
 
         // overloads of get<type>
         template<typename X, typename T, typename U>
         friend constexpr X const &dice::template_library::get(PrecisionVariant<T, U> const &var);
         template<typename X, typename T, typename U>
-        friend constexpr X &dice::template_library::get(PrecisionVariant<T, U> &var);
-        template<typename X, typename T, typename U>
         friend constexpr X const &&dice::template_library::get(PrecisionVariant<T, U> const &&var);
         template<typename X, typename T, typename U>
-        friend constexpr X &&dice::template_library::get(PrecisionVariant<T, U> &&var);
-        template<typename X, typename T, typename U>
         friend constexpr X const *dice::template_library::get_if(PrecisionVariant<T, U> const *var) noexcept;
-        template<typename X, typename T, typename U>
-        friend constexpr X *dice::template_library::get_if(PrecisionVariant<T, U> *var) noexcept;
 
         // overload for holds_alternative
         template<typename X, typename T, typename U>
@@ -169,11 +109,7 @@ namespace rdf4cpp::util {
         template<typename F, typename T, typename U>
         friend constexpr decltype(auto) dice::template_library::visit(F &&visitor, PrecisionVariant<T, U> const &var);
         template<typename F, typename T, typename U>
-        friend constexpr decltype(auto) dice::template_library::visit(F &&visitor, PrecisionVariant<T, U> &var);
-        template<typename F, typename T, typename U>
         friend constexpr decltype(auto) dice::template_library::visit(F &&visitor, PrecisionVariant<T, U> const &&var);
-        template<typename F, typename T, typename U>
-        friend constexpr decltype(auto) dice::template_library::visit(F &&visitor, PrecisionVariant<T, U> &&var);
 
         static Big const &convert(PrecisionVariant const& in, Big& storage) {
             return dice::template_library::visit([&]<typename C>(C const& c) -> Big const& {
@@ -246,6 +182,12 @@ namespace rdf4cpp::util {
                return v == T{z};
            }, value_);
         }
+        // other types that convert to int do not compile, because the conversion can change the value
+        template<typename A> requires (!std::same_as<A, int> && std::convertible_to<A, int>)
+        std::strong_ordering operator<=>(A) const = delete;
+        template<typename A> requires (!std::same_as<A, int> && std::convertible_to<A, int>)
+        bool operator==(A) const = delete;
+
         auto operator<=>(const PrecisionVariant & other) const {
             namespace dtl = dice::template_library;
 
