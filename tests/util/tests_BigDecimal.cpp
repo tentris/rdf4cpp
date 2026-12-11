@@ -591,6 +591,12 @@ namespace unbounded_test_util {
         return q;
     }
 
+    // this is a test, fixing this warning would make the code a lot more complicated
+    // => not worth it
+#if !defined(__clang__) && defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wnrvo"
+#endif
     // reference implementation of BigDecimal::round on integers: v * 10^-e rounded to an integer
     inline Big ref_round(Big const &v, uint32_t e, RoundingMode mode) {
         Big const p = pow10(e);
@@ -608,6 +614,9 @@ namespace unbounded_test_util {
         }
         return 0;
     }
+#if !defined(__clang__) && defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
 
     // reference implementation of BigDecimal::operator<=>: a * 10^-ea <=> b * 10^-eb
     inline std::strong_ordering ref_cmp(Big const &a, uint32_t ea, Big const &b, uint32_t eb) {
