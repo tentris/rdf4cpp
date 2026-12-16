@@ -170,12 +170,10 @@ capabilities::Duration<xsd_dayTimeDuration>::duration_sub(cpp_type const &lhs, c
 template<>
 std::expected<capabilities::Duration<xsd_dayTimeDuration>::duration_div_result_cpp_type, DynamicError>
 capabilities::Duration<xsd_dayTimeDuration>::duration_div(cpp_type const &lhs, cpp_type const &rhs) noexcept {
-    auto r = Decimal128{lhs.count(), 0}.div_checked(Decimal128{rhs.count(), 0}, Decimal128::default_max_scale_increase);
-    if (!r.has_value()) {
-        return std::unexpected(DynamicError::DivideByZero);
-    }
-
-    return *r;
+    // https://www.w3.org/TR/xpath-functions-31/#func-divide-dayTimeDuration-by-dayTimeDuration
+    // decimal handles division by zero, rounding and the switch to the big type
+    return capabilities::Numeric<xsd_decimal>::div(duration_div_result_cpp_type{Decimal128{lhs.count(), 0}},
+                                                   duration_div_result_cpp_type{Decimal128{rhs.count(), 0}});
 }
 
 template<>

@@ -218,6 +218,27 @@ Literal Literal::make_typed(std::string_view lexical_form, IRI const &datatype, 
     }
 }
 
+    /**
+ * Converts a value of the `small_type` or the `big_type` in `value` into the `cpp_type` of `T`.
+ * The typed overloads of `Literal::make_typed_from_value` accept these types too.
+ *
+ * @return true if `datatype` is `T`
+ */
+    template<datatypes::LiteralDatatype T>
+    static bool convert_precision_variant_value(std::any &value, datatypes::registry::DatatypeIDView const datatype) {
+    if (datatype != T::datatype_id) {
+        return false;
+    }
+
+    using cpp_type = typename T::cpp_type;
+    if (auto const *small = std::any_cast<typename cpp_type::small_type>(&value); small != nullptr) {
+        value = cpp_type{*small};
+    } else if (auto *big = std::any_cast<typename cpp_type::big_type>(&value); big != nullptr) {
+        value = cpp_type{std::move(*big)};
+    }
+    return true;
+}
+
 Literal Literal::make_typed_from_value(std::any value, IRI const &datatype, storage::DynNodeStoragePtr node_storage) {
     using namespace datatypes;
 
@@ -240,6 +261,14 @@ Literal Literal::make_typed_from_value(std::any value, IRI const &datatype, stor
     if (entry == nullptr) {
         return Literal{};
     }
+    
+    // the cpp_type of these datatypes is a PrecisionVariant
+    (void) (convert_precision_variant_value<xsd::Integer>(value, datatype_identifier)
+            || convert_precision_variant_value<xsd::NonNegativeInteger>(value, datatype_identifier)
+            || convert_precision_variant_value<xsd::PositiveInteger>(value, datatype_identifier)
+            || convert_precision_variant_value<xsd::NonPositiveInteger>(value, datatype_identifier)
+            || convert_precision_variant_value<xsd::NegativeInteger>(value, datatype_identifier)
+            || convert_precision_variant_value<xsd::Decimal>(value, datatype_identifier));
 
     return Literal::make_typed_unchecked(std::move(value), datatype_identifier, *entry, node_storage);
 }

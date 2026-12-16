@@ -7,11 +7,12 @@
 
 #include <rdf4cpp/Int128.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
+#include <dice/hash.hpp>
 
 
 namespace rdf4cpp::util::detail {
     template<typename T>
-    concept BoostNumber = std::same_as<T, boost::multiprecision::number<typename T::backend_type, T::et>>;
+    concept BoostInteger = std::same_as<T, boost::multiprecision::number<typename T::backend_type, T::et>> && std::numeric_limits<T>::is_integer;
 
     template<std::size_t min_bits, std::size_t max_bits, boost::multiprecision::cpp_integer_type sign_type, typename Alloc>
     using cpp_int_checked = boost::multiprecision::number<boost::multiprecision::cpp_int_backend<min_bits, max_bits, sign_type, boost::multiprecision::checked, Alloc>>;
@@ -105,34 +106,54 @@ namespace rdf4cpp::util::detail {
     };
 
 
-    template<OverflowMode m, std::size_t min_bits, std::size_t max_bits, boost::multiprecision::cpp_integer_type sign_type, typename Alloc, typename To>
-    static constexpr bool cast_checked(cpp_int_checked<min_bits, max_bits, sign_type, Alloc> const &f, To &result) noexcept {
+    /**
+     * the same type without overflow checks (identity for everything that is not a cpp_int)
+     */
+    template<typename T>
+    struct MakeUnchecked {
+        using t = T;
+    };
+    template<std::size_t min_bits, std::size_t max_bits, boost::multiprecision::cpp_integer_type sign_type, boost::multiprecision::cpp_int_check_type checked, typename Alloc, boost::multiprecision::expression_template_option et>
+    struct MakeUnchecked<boost::multiprecision::number<boost::multiprecision::cpp_int_backend<min_bits, max_bits, sign_type, checked, Alloc>, et>> {
+        using t = boost::multiprecision::number<boost::multiprecision::cpp_int_backend<min_bits, max_bits, sign_type, boost::multiprecision::unchecked, Alloc>, et>;
+    };
+
+    /**
+     * can a value of From be bigger than the maximum of To?
+     * note: digits is INT_MAX for unbounded types
+     */
+    template<typename To, typename From>
+    inline constexpr bool cast_can_overflow = std::numeric_limits<From>::digits > std::numeric_limits<To>::digits;
+
+    /**
+     * can a value of From be smaller than the minimum of To?
+     * note: the minimum of signed builtin integers is -2^digits, but boost uses sign + magnitude, so its minimum is -(2^digits - 1)
+     */
+    template<typename To, typename From>
+    inline constexpr bool cast_can_underflow = std::numeric_limits<From>::is_signed
+                                               && (!std::numeric_limits<To>::is_signed
+                                                   || cast_can_overflow<To, From>
+                                                   || (std::numeric_limits<From>::digits == std::numeric_limits<To>::digits && IntegralExt<From> && BoostInteger<To>));
+
+    template<OverflowMode m, typename To, typename From>
+        requires (BoostInteger<To> || IntegralExt<To>) && (BoostInteger<From> || IntegralExt<From>) && (BoostInteger<To> || BoostInteger<From>)
+    static constexpr bool cast_checked(From const &f, To &result) noexcept {
         if constexpr (m == OverflowMode::Checked) {
-            try {
-                result = static_cast<To>(f);
-            } catch (std::overflow_error const &) {
-                return true;
-            } catch (std::range_error const &) {
-                return true;
+            // a limit of To is only checked if From can exceed it, so converting that limit to From cannot fail
+            if constexpr (cast_can_overflow<To, From>) {
+                if (f > static_cast<From>(std::numeric_limits<To>::max())) {
+                    return true;
+                }
             }
-            return false;
-        }
-        result = static_cast<To>(static_cast<cpp_int_unchecked<min_bits, max_bits, sign_type, Alloc>>(f));
-        return false;
-    }
-    template<OverflowMode m, std::size_t min_bits, std::size_t max_bits, boost::multiprecision::cpp_integer_type sign_type, typename Alloc, IntegralExt From>
-    static constexpr bool cast_checked(From const &f, cpp_int_checked<min_bits, max_bits, sign_type, Alloc> &result) noexcept {
-        if constexpr (m == OverflowMode::Checked) {
-            try {
-                result = static_cast<cpp_int_checked<min_bits, max_bits, sign_type, Alloc>>(f);
-            } catch (std::overflow_error const &) {
-                return true;
-            } catch (std::range_error const &) {
-                return true;
+            if constexpr (cast_can_underflow<To, From>) {
+                if (f < static_cast<From>(std::numeric_limits<To>::min())) {
+                    return true;
+                }
             }
-            return false;
+            result = static_cast<To>(f);
+        } else {
+            result = static_cast<To>(static_cast<MakeUnchecked<To>::t>(static_cast<MakeUnchecked<From>::t>(f)));
         }
-        result = static_cast<cpp_int_checked<min_bits, max_bits, sign_type, Alloc>>(static_cast<cpp_int_unchecked<min_bits, max_bits, sign_type, Alloc>>(f));
         return false;
     }
 }  // namespace rdf4cpp::util::detail
@@ -144,5 +165,23 @@ struct dice::hash::dice_hash_overload<Policy, boost::multiprecision::number<N, e
         return dice::hash::dice_hash_templates<Policy>::dice_hash(::boost::multiprecision::hash_value(x));
     }
 };
+
+namespace rdf4cpp {
+    using BigInt = boost::multiprecision::checked_cpp_int;
+}
+
+namespace boost::multiprecision {
+    template<rdf4cpp::util::detail::BoostInteger T>
+    std::strong_ordering operator<=>(const T &lhs, const T &rhs) noexcept {
+        int cmp = lhs.compare(rhs);
+        if (cmp < 0) {
+            return std::strong_ordering::less;
+        }
+        if (cmp > 0) {
+            return std::strong_ordering::greater;
+        }
+        return std::strong_ordering::equal;
+    }
+}
 
 #endif  //RDF4CPP_BOOST_INT_HPP

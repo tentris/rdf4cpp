@@ -191,7 +191,7 @@ TEST_CASE("Literal - numeric ops") {
     // binary stub tests
     GENERATE_BINOP_TESTCASE(Int, 1, +, Int, 5, Integer, 6);
     GENERATE_BINOP_TESTCASE(Int, 10, -, Int, 2, Integer, 8);
-    GENERATE_BINOP_TESTCASE(Int, 1, /, Int, 5, Decimal, datatypes::xsd::Decimal::cpp_type{"1.0"} / datatypes::xsd::Decimal::cpp_type{"5.0"});
+    GENERATE_BINOP_TESTCASE(Int, 1, /, Int, 5, Decimal, Decimal128{"1.0"} / Decimal128{"5.0"});
 
     auto const int_max = std::numeric_limits<datatypes::xsd::Int::cpp_type>::max();
     GENERATE_BINOP_TESTCASE(Int, int_max, *, Int, 2, Integer, static_cast<int64_t>(int_max) * 2);
@@ -577,6 +577,11 @@ TEST_SUITE("deferred numeric ops") {
         auto const expected = Literal::make_typed_from_value<T>(value);
         CHECK(Literal::make_typed_from_value(std::any{value}, expected.datatype()).order_eq(expected));
     }
+    template<datatypes::LiteralDatatype T>
+    requires util::IsPrecisionVariant<typename T::cpp_type>
+    void check_make_typed_from_value(typename T::cpp_type::small_type const &value) {
+        check_make_typed_from_value<T>(typename T::cpp_type{value});
+    }
 
     TEST_CASE("matches the eager ops") {
         using namespace datatypes;
@@ -736,5 +741,29 @@ TEST_SUITE("deferred numeric ops") {
                  storage::default_node_storage);
         CHECK_EQ(numeric_add_deferred(same, same, node_storage).datatype.backend_handle().storage(),
                  storage::DynNodeStoragePtr{node_storage});
+    }
+
+    TEST_CASE("make_typed_from_value with the small_type or the big_type of a PrecisionVariant") {
+        using namespace datatypes;
+        using dice::template_library::SubProcessResult;
+
+        Int128 const big = Int128{1} << 100;
+        xsd::Integer::cpp_type::big_type const huge = xsd::Integer::cpp_type::big_type{big} * big;
+
+        // the typed overloads accept these types, so the std::any overload accepts them too.
+        // each call runs in a child process first, because a call that aborts stops the test binary.
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{Int128{42}}, IRI::datatype<xsd::Integer>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{big}, IRI::datatype<xsd::Integer>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{huge}, IRI::datatype<xsd::Integer>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{Int128{5}}, IRI::datatype<xsd::NonNegativeInteger>()), SubProcessResult::ExitSuccess);
+        REQUIRE_EQ(make_typed_from_value_sandboxed(std::any{Decimal128{42, 1}}, IRI::datatype<xsd::Decimal>()), SubProcessResult::ExitSuccess);
+
+        CHECK(Literal::make_typed_from_value(std::any{Int128{42}}, IRI::datatype<xsd::Integer>()).order_eq(Literal::make_typed_from_value<xsd::Integer>(Int128{42})));
+        CHECK(Literal::make_typed_from_value(std::any{big}, IRI::datatype<xsd::Integer>()).order_eq(Literal::make_typed_from_value<xsd::Integer>(big)));
+        CHECK(Literal::make_typed_from_value(std::any{huge}, IRI::datatype<xsd::Integer>()).order_eq(Literal::make_typed_from_value<xsd::Integer>(huge)));
+        CHECK(Literal::make_typed_from_value(std::any{Int128{5}}, IRI::datatype<xsd::NonNegativeInteger>()).order_eq(Literal::make_typed("5", IRI::datatype<xsd::NonNegativeInteger>())));
+        CHECK(Literal::make_typed_from_value(std::any{Decimal128{42, 1}}, IRI::datatype<xsd::Decimal>()).order_eq(Literal::make_typed("4.2", IRI::datatype<xsd::Decimal>())));
+        // materialize_deferred makes the Literal with make_typed_from_value
+        CHECK(materialize_deferred(DeferredLiteral{std::any{Int128{42}}, IRI::datatype<xsd::Integer>()}).order_eq(Literal::make_typed("42", IRI::datatype<xsd::Integer>())));
     }
 }

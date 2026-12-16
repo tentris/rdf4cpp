@@ -15,27 +15,27 @@ TEST_CASE("Datatype NonPositiveInteger") {
     auto type_iri = IRI(datatypes::xsd::NonPositiveInteger::identifier);
     CHECK(type_iri.identifier() == correct_type_iri_cstr);
 
-    int64_t value = -1;
+    Int128 value = -1;
     auto lit1 = Literal::make_typed_from_value<datatypes::xsd::NonPositiveInteger>(value);
     CHECK(lit1.value<datatypes::xsd::NonPositiveInteger>() == value);
-    CHECK(lit1.lexical_form() == std::to_string(value));
+    CHECK(lit1.lexical_form() == to_string(value));
 
     value = -18446744073709;
     auto lit2 = Literal::make_typed_from_value<datatypes::xsd::NonPositiveInteger>(value);
     CHECK(lit2.value<datatypes::xsd::NonPositiveInteger>() == value);
-    CHECK(lit2.lexical_form() == std::to_string(value));
+    CHECK(lit2.lexical_form() == to_string(value));
 
     value = 0;
     auto lit3 = Literal::make_typed_from_value<datatypes::xsd::NonPositiveInteger>(value);
     CHECK(lit3.value<datatypes::xsd::NonPositiveInteger>() == value);
-    CHECK(lit3.lexical_form() == std::to_string(value));
+    CHECK(lit3.lexical_form() == to_string(value));
 
     value = -1;
-    auto lit4 = Literal::make_typed(std::to_string(value), type_iri);
+    auto lit4 = Literal::make_typed(to_string(value), type_iri);
     CHECK(lit4.value<datatypes::xsd::NonPositiveInteger>() == value);
 
     value = -18446744073709;
-    auto lit5 = Literal::make_typed(std::to_string(value), type_iri);
+    auto lit5 = Literal::make_typed(to_string(value), type_iri);
     CHECK(lit5.value<datatypes::xsd::NonPositiveInteger>() == value);
 
     CHECK(lit1 != lit2);
@@ -68,7 +68,7 @@ TEST_CASE("xsd:nonPositiveInteger inlining") {
 
     auto large_lit = Literal::make_typed_from_value<NonPositiveInteger>(-(1l << 42) + 1);
     CHECK(large_lit.backend_handle().is_inlined());
-    CHECK(large_lit.value<NonPositiveInteger>() == (-(1l << 42) + 1));
+    CHECK(large_lit.value<NonPositiveInteger>() == static_cast<Int128>(-(1l << 42) + 1));
 
     auto min_lit = Literal::make_typed_from_value<NonPositiveInteger>(std::numeric_limits<rdf4cpp::Int128>::min());
     CHECK(!min_lit.backend_handle().is_inlined());
