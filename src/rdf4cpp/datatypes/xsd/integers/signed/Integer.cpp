@@ -9,15 +9,12 @@
 
 namespace rdf4cpp::util {
     static dice::template_library::variant2<Int128, BigInt> select_prec(BigInt i) {
-        try {
+        static BigInt const small_min{std::numeric_limits<Int128>::min()};
+        static BigInt const small_max{std::numeric_limits<Int128>::max()};
+        if (i >= small_min && i <= small_max) {
             return dice::template_library::variant2<Int128, BigInt>{static_cast<Int128>(i)};
         }
-        catch (const std::overflow_error&) {
-            return dice::template_library::variant2<Int128, BigInt>{std::move(i)};
-        }
-        catch (const std::range_error&) {
-            return dice::template_library::variant2<Int128, BigInt>{std::move(i)};
-        }
+        return dice::template_library::variant2<Int128, BigInt>{std::move(i)};
     }
 
     template<>

@@ -58,7 +58,7 @@ bool to_chars_canonical(I const value, writer::BufWriterParts const writer) noex
     return writer::write_str(s, writer);
 }
 
-template<rdf4cpp::util::detail::BoostNumber I>
+template<rdf4cpp::util::detail::BoostInteger I>
 bool to_chars_canonical(I const value, writer::BufWriterParts const writer) noexcept {
     return writer::write_str(value.str(), writer);
 }
@@ -115,7 +115,7 @@ F from_chars(std::string_view s) {
     return value;
 }
 
-template<rdf4cpp::util::detail::BoostNumber F, ConstexprString datatype>
+template<rdf4cpp::util::detail::BoostInteger F, ConstexprString datatype>
 F from_chars(std::string_view s) {
     // boost::multiprecision (cpp_int) string parsing:
     //  - accepts "" and "-" as 0

@@ -361,3 +361,21 @@ TEST_CASE("PrecisionVariant") {
         }
     }
 }
+
+template<typename A, typename B>
+concept HasLess = requires(A a, B b)
+{
+    a < b;
+};
+template<typename A, typename B>
+concept HasEq = requires(A a, B b)
+{
+    a == b;
+};
+
+static_assert(HasLess<xsd::Integer::cpp_type, int>);
+static_assert(!HasLess<xsd::Integer::cpp_type, int16_t>);
+static_assert(!HasLess<xsd::Integer::cpp_type, double>);
+static_assert(HasEq<xsd::Integer::cpp_type, int>);
+static_assert(!HasEq<xsd::Integer::cpp_type, int16_t>);
+static_assert(!HasEq<xsd::Integer::cpp_type, double>);

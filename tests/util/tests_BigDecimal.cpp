@@ -9,6 +9,8 @@
 #include <rdf4cpp/datatypes/registry/util/ConstexprString.hpp>
 #include <rdf4cpp/datatypes/registry/util/CharConvExt.hpp>
 
+#include <boost/multiprecision/cpp_bin_float.hpp>
+
 using Dec = rdf4cpp::Decimal128;
 using DecI = rdf4cpp::util::BigDecimal<int32_t, uint32_t>;
 using RoundingMode = rdf4cpp::util::RoundingMode;
@@ -21,9 +23,10 @@ namespace doctest {
         }
     };
 }
-static_assert(!rdf4cpp::util::detail::BoostNumber<rdf4cpp::Int128>);
-static_assert(rdf4cpp::util::detail::BoostNumber<boost::multiprecision::checked_cpp_int>);
-static_assert(!rdf4cpp::util::detail::BoostNumber<int>);
+static_assert(!rdf4cpp::util::detail::BoostInteger<rdf4cpp::Int128>);
+static_assert(rdf4cpp::util::detail::BoostInteger<boost::multiprecision::checked_cpp_int>);
+static_assert(!rdf4cpp::util::detail::BoostInteger<int>);
+static_assert(!rdf4cpp::util::detail::BoostInteger<boost::multiprecision::cpp_bin_float_quad>);
 
 TEST_CASE_TEMPLATE("checked arithmetic signed", T, int32_t, int64_t, rdf4cpp::Int128, boost::multiprecision::checked_int256_t) {
     using namespace rdf4cpp::util::detail;
@@ -166,6 +169,97 @@ TEST_CASE_TEMPLATE("checked casting", T, uint32_t, uint64_t, rdf4cpp::UInt128, b
     CHECK(cast_checked<OverflowMode::Checked>(std::numeric_limits<T>::max(), i8) == true);
     CHECK(cast_checked<OverflowMode::Checked>(std::numeric_limits<uint8_t>::max(), t) == false);
     CHECK(t == std::numeric_limits<uint8_t>::max());
+}
+
+TEST_CASE("checked casting boost limits") {
+    using namespace rdf4cpp::util::detail;
+    namespace mp = boost::multiprecision;
+    using rdf4cpp::BigInt;
+    using rdf4cpp::Int128;
+    using rdf4cpp::UInt128;
+    using Boost63 = mp::number<mp::cpp_int_backend<63, 63, mp::signed_magnitude, mp::checked, void>>;
+
+    static constexpr auto castable = []<typename To, typename From>(std::type_identity<To>, std::type_identity<From>) {
+        return requires(From const &f, To &t) { cast_checked<OverflowMode::Checked>(f, t); };
+    };
+    static_assert(castable(std::type_identity<int>{}, std::type_identity<BigInt>{}));
+    static_assert(castable(std::type_identity<BigInt>{}, std::type_identity<Int128>{}));
+    static_assert(castable(std::type_identity<mp::checked_int256_t>{}, std::type_identity<BigInt>{}));
+    static_assert(!castable(std::type_identity<double>{}, std::type_identity<BigInt>{}));
+    static_assert(!castable(std::type_identity<BigInt>{}, std::type_identity<double>{}));
+    static_assert(!castable(std::type_identity<mp::cpp_bin_float_quad>{}, std::type_identity<BigInt>{}));
+
+    // checks are only done if necessary
+    static_assert(!cast_can_overflow<BigInt, Int128> && !cast_can_underflow<BigInt, Int128>);
+    static_assert(!cast_can_overflow<BigInt, BigInt> && !cast_can_underflow<BigInt, BigInt>);
+    static_assert(!cast_can_overflow<mp::checked_int256_t, UInt128> && !cast_can_underflow<mp::checked_int256_t, UInt128>);
+    static_assert(!cast_can_overflow<mp::checked_uint256_t, Int128> && cast_can_underflow<mp::checked_uint256_t, Int128>);
+    static_assert(cast_can_overflow<Int128, mp::checked_uint256_t> && !cast_can_underflow<Int128, mp::checked_uint256_t>);
+    static_assert(cast_can_overflow<Int128, BigInt> && cast_can_underflow<Int128, BigInt>);
+    static_assert(!cast_can_overflow<Boost63, int64_t> && cast_can_underflow<Boost63, int64_t>);
+    static_assert(!cast_can_overflow<int64_t, Boost63> && !cast_can_underflow<int64_t, Boost63>);
+
+    // a throw would not be a constant expression
+    static_assert([]() {
+        int64_t r = 0;
+        return cast_checked<OverflowMode::Checked>(std::numeric_limits<mp::checked_int256_t>::max(), r)
+               && cast_checked<OverflowMode::Checked>(std::numeric_limits<mp::checked_int256_t>::min(), r)
+               && !cast_checked<OverflowMode::Checked>(mp::checked_int256_t{-42}, r) && r == -42;
+    }());
+
+    auto ok = []<typename To, typename From>(From const &f, To const &expected) {
+        To r{};
+        CHECK(cast_checked<OverflowMode::Checked>(f, r) == false);
+        CHECK(bool(r == expected));
+        r = To{};
+        CHECK(cast_checked<OverflowMode::UndefinedBehavior>(f, r) == false);
+        CHECK(bool(r == expected));
+    };
+    auto fail = []<typename To, typename From>(From const &f, std::type_identity<To>) {
+        To r{42};
+        CHECK(cast_checked<OverflowMode::Checked>(f, r) == true);
+        CHECK(bool(r == To{42}));  // result is untouched on failure
+    };
+    // exact limits of To, and one past them
+    auto limits = [&]<typename To, typename From>(std::type_identity<To> to, std::type_identity<From>) {
+        From const min{std::numeric_limits<To>::min()};
+        From const max{std::numeric_limits<To>::max()};
+        ok(min, std::numeric_limits<To>::min());
+        ok(max, std::numeric_limits<To>::max());
+        fail(From{min - 1}, to);
+        fail(From{max + 1}, to);
+    };
+    auto all_limits = [&]<typename From>(std::type_identity<From> from) {
+        limits(std::type_identity<int8_t>{}, from);
+        limits(std::type_identity<uint8_t>{}, from);
+        limits(std::type_identity<int32_t>{}, from);
+        limits(std::type_identity<uint32_t>{}, from);
+        limits(std::type_identity<int64_t>{}, from);
+        limits(std::type_identity<uint64_t>{}, from);
+        limits(std::type_identity<Int128>{}, from);
+        limits(std::type_identity<UInt128>{}, from);
+        limits(std::type_identity<Boost63>{}, from);
+        limits(std::type_identity<mp::checked_int128_t>{}, from);
+        limits(std::type_identity<mp::checked_uint128_t>{}, from);
+    };
+    all_limits(std::type_identity<BigInt>{});
+    all_limits(std::type_identity<mp::checked_int256_t>{});
+    limits(std::type_identity<mp::checked_int256_t>{}, std::type_identity<BigInt>{});
+    limits(std::type_identity<mp::checked_uint256_t>{}, std::type_identity<BigInt>{});
+
+    // builtin -> boost
+    ok(std::numeric_limits<Int128>::min(), BigInt{std::numeric_limits<Int128>::min()});
+    ok(std::numeric_limits<UInt128>::max(), BigInt{std::numeric_limits<UInt128>::max()});
+    ok(std::numeric_limits<int64_t>::max(), Boost63{std::numeric_limits<int64_t>::max()});
+    ok(std::numeric_limits<int64_t>::min() + 1, Boost63{std::numeric_limits<int64_t>::min() + 1});
+    fail(std::numeric_limits<int64_t>::min(), std::type_identity<Boost63>{});
+    fail(std::numeric_limits<uint64_t>::max(), std::type_identity<Boost63>{});
+    fail(-1, std::type_identity<mp::checked_uint256_t>{});
+
+    // unbounded -> unbounded
+    BigInt const big = mp::pow(BigInt{10}, 100);
+    ok(big, big);
+    ok(BigInt{-big}, BigInt{-big});
 }
 
 constexpr rdf4cpp::Int128 Make128(int64_t h, int64_t l) {

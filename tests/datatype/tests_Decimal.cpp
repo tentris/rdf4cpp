@@ -742,9 +742,9 @@ concept HasEq = requires(A a, B b)
     a == b;
 };
 
-static_assert(HasLess<util::PrecisionVariant<Decimal128, BigDecimal>, int>);
-static_assert(!HasLess<util::PrecisionVariant<Decimal128, BigDecimal>, int16_t>);
-static_assert(!HasLess<util::PrecisionVariant<Decimal128, BigDecimal>, double>);
-static_assert(HasEq<util::PrecisionVariant<Decimal128, BigDecimal>, int>);
-static_assert(!HasEq<util::PrecisionVariant<Decimal128, BigDecimal>, int16_t>);
-static_assert(!HasEq<util::PrecisionVariant<Decimal128, BigDecimal>, double>);
+static_assert(HasLess<datatypes::xsd::Decimal::cpp_type, int>);
+static_assert(!HasLess<datatypes::xsd::Decimal::cpp_type, int16_t>);
+static_assert(!HasLess<datatypes::xsd::Decimal::cpp_type, double>);
+static_assert(HasEq<datatypes::xsd::Decimal::cpp_type, int>);
+static_assert(!HasEq<datatypes::xsd::Decimal::cpp_type, int16_t>);
+static_assert(!HasEq<datatypes::xsd::Decimal::cpp_type, double>);
