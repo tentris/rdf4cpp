@@ -268,8 +268,9 @@ TEST_CASE("Literal - numeric ops") {
         check_null(+unknown);
         check_null(-unknown);
         check_null(!unknown);
-        check_err(unknown.eq(unknown));
-        check_err(unknown.ne(unknown));
+        // "=" and "!=" are RDFterm-equal here, the same term is equal
+        CHECK_EQ(unknown.eq(unknown), TriBool::True);
+        CHECK_EQ(unknown.ne(unknown), TriBool::False);
         check_err(unknown.lt(unknown));
         check_err(unknown.le(unknown));
         check_err(unknown.gt(unknown));

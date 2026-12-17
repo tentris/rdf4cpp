@@ -238,6 +238,85 @@ TEST_CASE("RDFterm-equal: mixed term kinds give a boolean, not an error") {
     CHECK(bnode.as_ne(iri).ebv() == TriBool::True);
 }
 
+TEST_CASE("comparison operators: NaN and literals without a comparison operator") {
+    using namespace datatypes;
+
+    struct Expected {
+        TriBool eq, ne, lt, le, gt, ge;
+    };
+
+    // XPath: each comparison with NaN is false, it is not an error
+    Expected const nan{TriBool::False, TriBool::True, TriBool::False, TriBool::False, TriBool::False, TriBool::False};
+    Expected const equal{TriBool::True, TriBool::False, TriBool::False, TriBool::True, TriBool::False, TriBool::True};
+    // RDFterm-equal is the only operator: true for the same term, <, <=, >, >= do not exist
+    Expected const same_term{TriBool::True, TriBool::False, TriBool::Err, TriBool::Err, TriBool::Err, TriBool::Err};
+    Expected const type_error{TriBool::Err, TriBool::Err, TriBool::Err, TriBool::Err, TriBool::Err, TriBool::Err};
+
+    // all expectations are symmetric, and Literal and Node must agree
+    auto const check = [](Literal const &a, Literal const &b, Expected const &expected) {
+        auto const check_ops = [&](auto const &lhs, auto const &rhs) {
+            CHECK(lhs.eq(rhs) == expected.eq);
+            CHECK(lhs.ne(rhs) == expected.ne);
+            CHECK(lhs.lt(rhs) == expected.lt);
+            CHECK(lhs.le(rhs) == expected.le);
+            CHECK(lhs.gt(rhs) == expected.gt);
+            CHECK(lhs.ge(rhs) == expected.ge);
+        };
+
+        CAPTURE(a);
+        CAPTURE(b);
+        check_ops(a, b);
+        check_ops(b, a);
+        check_ops(static_cast<Node const &>(a), static_cast<Node const &>(b));
+        check_ops(static_cast<Node const &>(b), static_cast<Node const &>(a));
+    };
+
+    auto const nan_double = Literal::make_typed<xsd::Double>("NaN");
+    auto const nan_float = Literal::make_typed<xsd::Float>("NaN");
+    IRI const unknown_datatype{"http://example.org/unknown"};
+    auto const unknown = Literal::make_typed("abc", unknown_datatype);
+
+    SUBCASE("NaN") {
+        check(nan_double, nan_double, nan);
+        check(nan_double, Literal::make_typed_from_value<xsd::Double>(std::numeric_limits<double>::quiet_NaN()), nan);
+        check(nan_double, Literal::make_typed_from_value<xsd::Double>(-std::numeric_limits<double>::quiet_NaN()), nan);
+        check(nan_float, nan_float, nan);
+        check(nan_float, Literal::make_typed_from_value<xsd::Float>(-std::numeric_limits<float>::quiet_NaN()), nan);
+        check(nan_float, nan_double, nan);
+        check(nan_double, Literal::make_typed_from_value<xsd::Double>(1.0), nan);
+        check(nan_double, Literal::make_typed_from_value<xsd::Integer>(1), nan);
+        check(nan_float, Literal::make_typed<xsd::Decimal>("1.5"), nan);
+    }
+
+    SUBCASE("values that are equal but not the same term") {
+        check(Literal::make_typed<xsd::Double>("0.0"), Literal::make_typed<xsd::Double>("-0.0"), equal);
+        check(Literal::make_typed<xsd::Double>("INF"), Literal::make_typed<xsd::Double>("INF"), equal);
+        check(Literal::make_typed<xsd::Float>("-INF"), Literal::make_typed<xsd::Double>("-INF"), equal);
+    }
+
+    SUBCASE("no comparison operator") {
+        check(unknown, unknown, same_term);
+        check(unknown, Literal::make_typed("abc", unknown_datatype), same_term);
+        check(unknown, Literal::make_typed("abd", unknown_datatype), type_error);
+        check(unknown, Literal::make_typed("abc", IRI{"http://example.org/unknown2"}), type_error);
+        check(unknown, nan_double, type_error);
+
+        // numeric, but without a conversion to a common type
+        check(Literal::make_typed<owl::Real>("1.5"), Literal::make_typed_from_value<xsd::Integer>(1), type_error);
+        check(Literal::make_typed<owl::Real>("1.5"), nan_double, type_error);
+    }
+
+    SUBCASE("the same term in two node storages") {
+        reference_node_storage::SyncReferenceNodeStorage other_ns{};
+        auto const other_unknown = Literal::make_typed("abc", IRI{"http://example.org/unknown", other_ns}, other_ns);
+        REQUIRE(unknown.backend_handle() != other_unknown.backend_handle());
+
+        check(unknown, other_unknown, same_term);
+        check(unknown, Literal::make_typed("abd", IRI{"http://example.org/unknown", other_ns}, other_ns), type_error);
+        check(nan_double, Literal::make_typed<xsd::Double>("NaN", other_ns), nan);
+    }
+}
+
 TEST_CASE("ordering comparison of a term with itself") {
     // "Operators invoked without appropriate operands result in a type error."
     // - https://www.w3.org/TR/sparql11-query/#OperatorMapping

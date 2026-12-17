@@ -107,8 +107,11 @@ protected:
     /**
      * Implementation for lt(), gt(), le(), ge()
      * Do not use for eq() or ne()
+     *
+     * @tparam op the same operator of Literal
      */
-    [[nodiscard]] std::partial_ordering compare_impl(Node const &other) const;
+    template<TriBool (Literal::*op)(Literal const &) const>
+    [[nodiscard]] TriBool ordering_op(Node const &other) const;
 
 public:
     explicit Node(storage::identifier::NodeBackendHandle id) noexcept;

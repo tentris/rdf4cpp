@@ -171,9 +171,18 @@ private:
      *          - (non-null, non-null) and equal type => lexical form ordering
      *          - (non-null, non-null) and different type => type ordering
      *
-     * @return the ordering of the values of this and other; if there is a value ordering
+     * @return the ordering of the values of this and other; nullopt if no comparison operator exists for them (a type error).
+     *      An operator can give unordered, e.g. for NaN.
      */
-    std::partial_ordering compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+    std::optional<std::partial_ordering> compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+
+    /**
+     * FILTER result of a comparison operator that holds for the accepted orderings
+     *
+     * @return Err for a type error, false for a comparison with NaN, else if compare_impl gives one of accepted
+     */
+    template<std::same_as<std::partial_ordering> ...Ord>
+    TriBool compare_is(Literal const &other, Ord ...accepted) const;
 
     /**
      * @brief compares the values of two non-null literals that are known to share a datatype
@@ -1051,6 +1060,7 @@ public:
      * The literal comparison function for SPARQL filters (FILTER).
      * In contrast to Node, here we can provide a combined "compare" function
      * here because for Literals the definitions of ==/!= and </<=/>/>= are not split in the SPARQL spec.
+     * The exception is a datatype without comparison operator: eq and ne are RDFterm-equal for it, compare is unordered.
      *
      * https://www.w3.org/TR/sparql11-query/#OperatorMapping
      */

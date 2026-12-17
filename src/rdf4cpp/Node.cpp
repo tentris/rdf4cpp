@@ -123,7 +123,8 @@ TriBool Node::eq_impl(Node const &other) const {
         return TriBool::Err;
     }
 
-    if (handle_ == other.handle_) {
+    if (handle_ == other.handle_ && !is_literal()) {
+        // a literal is not always equal to itself (NaN), Literal::eq decides that
         return TriBool::True;
     }
 
@@ -154,11 +155,12 @@ TriBool Node::eq_impl(Node const &other) const {
     }
 }
 
-std::partial_ordering Node::compare_impl(Node const &other) const {
+template<TriBool (Literal::*op)(Literal const &) const>
+TriBool Node::ordering_op(Node const &other) const {
     if (null() || other.null()) {
         // "Apart from BOUND, COALESCE, NOT EXISTS and EXISTS, all functions and operators operate on RDF Terms and will produce a type error if any arguments are unbound."
         // - https://www.w3.org/TR/sparql11-query/#evaluation
-        return std::partial_ordering::unordered;
+        return TriBool::Err;
     }
 
     if (handle_.type() != other.handle_.type() || handle_.type() != storage::identifier::RDFNodeType::Literal) {
@@ -167,12 +169,12 @@ std::partial_ordering Node::compare_impl(Node const &other) const {
         // The operator table lists <, <=, > and >= only for literal operands, so an IRI,
         // a blank node or a variable is a type error. This also holds when both operands
         // are the same node. Mismatched node types have no row either.
-        return std::partial_ordering::unordered;
+        return TriBool::Err;
     }
 
-    // two identical literals are handled by Literal::compare, which reports a datatype
-    // without a defined order as unordered even for a literal and itself
-    return Literal{handle_}.compare(Literal{other.handle_});
+    // two identical literals are handled by Literal, which reports a datatype
+    // without a defined order as an error even for a literal and itself
+    return (Literal{handle_}.*op)(Literal{other.handle_});
 }
 
 std::strong_ordering Node::order(Node const &other) const {
@@ -226,25 +228,25 @@ bool Node::order_ne(Node const &other) const {
     return order(other) != std::weak_ordering::equivalent;
 }
 TriBool Node::lt(Node const &other) const {
-    return util::partial_weak_ordering_eq(compare_impl(other), std::weak_ordering::less);
+    return ordering_op<&Literal::lt>(other);
 }
 bool Node::order_lt(Node const &other) const {
     return order(other) == std::weak_ordering::less;
 }
 TriBool Node::le(Node const &other) const {
-    return !util::partial_weak_ordering_eq(compare_impl(other), std::weak_ordering::greater);
+    return ordering_op<&Literal::le>(other);
 }
 bool Node::order_le(Node const &other) const {
     return order(other) != std::weak_ordering::greater;
 }
 TriBool Node::gt(Node const &other) const {
-    return util::partial_weak_ordering_eq(compare_impl(other), std::weak_ordering::greater);
+    return ordering_op<&Literal::gt>(other);
 }
 bool Node::order_gt(Node const &other) const {
     return order(other) == std::weak_ordering::greater;
 }
 TriBool Node::ge(Node const &other) const {
-    return !util::partial_weak_ordering_eq(compare_impl(other), std::weak_ordering::less);
+    return ordering_op<&Literal::ge>(other);
 }
 bool Node::order_ge(Node const &other) const {
     return order(other) != std::weak_ordering::less;
