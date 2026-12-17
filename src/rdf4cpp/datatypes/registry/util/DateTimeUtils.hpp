@@ -219,8 +219,8 @@ inline std::expected<std::chrono::nanoseconds, DynamicError> timepoint_sub(std::
     }
 }
 
-static inline std::partial_ordering compare_time_points(const rdf4cpp::TimePoint& a, std::optional<rdf4cpp::Timezone> atz,
-                                                        const rdf4cpp::TimePoint& b, std::optional<rdf4cpp::Timezone> btz) noexcept {
+static inline std::expected<std::partial_ordering, DynamicError> compare_time_points(const rdf4cpp::TimePoint& a, std::optional<rdf4cpp::Timezone> atz,
+                                                                                     const rdf4cpp::TimePoint& b, std::optional<rdf4cpp::Timezone> btz) noexcept {
     auto apply_timezone = [](const rdf4cpp::TimePoint& t, rdf4cpp::Timezone tz) noexcept -> std::optional<rdf4cpp::TimePointSys> {
         try {
             return rdf4cpp::ZonedTime{tz, t}.get_sys_time();
@@ -238,9 +238,9 @@ static inline std::partial_ordering compare_time_points(const rdf4cpp::TimePoint
             return std::partial_ordering::greater;
         return std::partial_ordering::unordered;
     };
-    auto const cmp_opt = [cmp](const std::optional<rdf4cpp::TimePointSys>& a, const std::optional<rdf4cpp::TimePointSys>& b) noexcept -> std::partial_ordering {
+    auto const cmp_opt = [cmp](const std::optional<rdf4cpp::TimePointSys>& a, const std::optional<rdf4cpp::TimePointSys>& b) noexcept -> std::expected<std::partial_ordering, DynamicError> {
         if (!a.has_value() || !b.has_value())
-            return std::partial_ordering::unordered;
+            return std::unexpected{DynamicError::OverOrUnderFlow};
         return cmp(*a, *b);
     };
 

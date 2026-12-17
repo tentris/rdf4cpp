@@ -106,7 +106,7 @@ NumericAddWithLossResult numeric_add_with_loss_deferred(DeferredLiteral const &l
             // Fast2Sum wants the operand of larger magnitude first. Operands that do not order
             // (NaN, or a datatype that cannot compare) may go either way: the loss is then merely
             // inexact, never wrong, because it is added to the total rather than replacing it
-            bool const lhs_is_larger = num_ops.magnitude_compare_fptr != nullptr && std::is_gteq(num_ops.magnitude_compare_fptr(lhs, rhs));
+            bool const lhs_is_larger = num_ops.magnitude_compare_fptr != nullptr && std::is_gteq(num_ops.magnitude_compare_fptr(lhs, rhs).value_or(std::partial_ordering::unordered));
 
             auto const diff = num_ops.sub_fptr(lhs_is_larger ? lhs : rhs, sum.result_value->value);
             if (!diff.result_value.has_value()) {

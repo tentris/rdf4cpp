@@ -36,7 +36,7 @@ bool capabilities::Logical<xsd_any_uri>::effective_boolean_value(cpp_type const 
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_any_uri>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_any_uri>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return lhs <=> rhs;
 }
 #endif

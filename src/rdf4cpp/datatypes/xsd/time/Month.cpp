@@ -37,7 +37,7 @@ bool capabilities::Default<xsd_gMonth>::serialize_canonical_string(cpp_type cons
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_gMonth>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gMonth>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     auto month_to_tp = [](std::chrono::month m) noexcept -> rdf4cpp::TimePoint {
         return rdf4cpp::util::construct_timepoint(YearMonthDay{rdf4cpp::util::time_point_replacement_date.year(), m, std::chrono::last}, rdf4cpp::util::time_point_replacement_time_of_day);
     };

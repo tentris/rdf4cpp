@@ -1088,10 +1088,10 @@ Literal Literal::numeric_unop_impl(OpSelect op_select, storage::DynNodeStoragePt
     return Literal::make_typed_unchecked(std::move(op_res.result_value->value), op_res.result_type_id, *result_entry, node_storage);
 }
 
-std::partial_ordering Literal::compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                               datatypes::registry::DatatypeIDView const &datatype,
-                                                               Literal const &lhs,
-                                                               Literal const &rhs) {
+std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                                                       datatypes::registry::DatatypeIDView const &datatype,
+                                                                                                       Literal const &lhs,
+                                                                                                       Literal const &rhs) {
     // rdf:langString does not inline its value, it inlines the language tag,
     // so its from_inlined is not usable here (see Literal::value)
     if (lhs.is_inlined() && rhs.is_inlined() && datatype != datatypes::rdf::LangString::datatype_id) {
@@ -1131,8 +1131,10 @@ std::partial_ordering Literal::compare_values_of_same_datatype(datatypes::regist
     return entry.compare_fptr(lhs.value(), rhs.value());
 }
 
-std::optional<std::partial_ordering> Literal::compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering) const {
+std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering) const {
     using datatypes::registry::DatatypeRegistry;
+    // there is no comparison operator for the operands
+    static constexpr std::unexpected no_operator{datatypes::DynamicError::Unsupported};
 
     if (this->handle_.null() || other.handle_.null()) {
         if (out_alternative_ordering != nullptr) {
@@ -1149,7 +1151,7 @@ std::optional<std::partial_ordering> Literal::compare_impl(Literal const &other,
 
         // "Apart from BOUND, COALESCE, NOT EXISTS and EXISTS, all functions and operators operate on RDF Terms and will produce a type error if any arguments are unbound."
         // - https://www.w3.org/TR/sparql11-query/#evaluation
-        return std::nullopt;
+        return no_operator;
     }
 
     if (auto const lt = this->handle_.id().node_id().literal_type(); lt.is_fixed()
@@ -1189,11 +1191,11 @@ std::optional<std::partial_ordering> Literal::compare_impl(Literal const &other,
 
         if (this_entry == nullptr || this_entry->compare_fptr == nullptr) {
             calc_alt_ordering();
-            return std::nullopt;
+            return no_operator;
         }
 
         auto const res = compare_values_of_same_datatype(*this_entry, this_datatype, *this, other);
-        if (res == std::partial_ordering::equivalent || res == std::partial_ordering::unordered) {
+        if (res != std::partial_ordering::less && res != std::partial_ordering::greater) {
             // std::partial_ordering::equivalent is needed for cases like `"0.0"^^xsd:double <=? "-0.0"^^xsd:double`
             calc_alt_ordering();
         }
@@ -1207,14 +1209,14 @@ std::optional<std::partial_ordering> Literal::compare_impl(Literal const &other,
         auto const other_entry = DatatypeRegistry::get_entry(other_datatype);
 
         if (this_entry == nullptr || this_entry->compare_fptr == nullptr || other_entry == nullptr || other_entry->compare_fptr == nullptr) {
-            return std::nullopt;
+            return no_operator;
         }
 
         auto const equalizer = DatatypeRegistry::get_common_type_conversion(this_entry->conversion_table,
                                                                             other_entry->conversion_table);
 
         if (!equalizer.has_value()) {
-            return std::nullopt; // not convertible to common type
+            return no_operator; // not convertible to common type
         }
 
         auto const equalized_compare_fptr = [&]() {
@@ -1241,11 +1243,7 @@ TriBool Literal::compare_is(Literal const &other, Ord ...accepted) const {
         return TriBool::Err;
     }
 
-    if (*res == std::partial_ordering::unordered && !(this->is_numeric() && other.is_numeric())) {
-        return TriBool::Err;
-    }
-
-    // Among numerics only NaN is unordered, and XPath defines all comparisons with NaN as false
+    // An operator can give no order (e.g. for NaN). Then each comparison is false, it is not an error
     // - https://www.w3.org/TR/xpath-functions/#comp.numeric
     return ((*res == accepted) || ...);
 }

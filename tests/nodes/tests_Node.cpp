@@ -288,6 +288,11 @@ TEST_CASE("comparison operators: NaN and literals without a comparison operator"
         check(nan_float, Literal::make_typed<xsd::Decimal>("1.5"), nan);
     }
 
+    SUBCASE("other values without an order behave like NaN") {
+        // the order of P1M and P30D depends on the start date
+        check(Literal::make_typed<xsd::Duration>("P1M"), Literal::make_typed<xsd::Duration>("P30D"), nan);
+    }
+
     SUBCASE("values that are equal but not the same term") {
         check(Literal::make_typed<xsd::Double>("0.0"), Literal::make_typed<xsd::Double>("-0.0"), equal);
         check(Literal::make_typed<xsd::Double>("INF"), Literal::make_typed<xsd::Double>("INF"), equal);
