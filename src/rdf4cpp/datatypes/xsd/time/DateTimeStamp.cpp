@@ -94,7 +94,7 @@ capabilities::Inlineable<xsd_dateTimeStamp>::cpp_type capabilities::Inlineable<x
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_dateTimeStamp>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_dateTimeStamp>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     auto const cmp = [](const auto& a, const auto& b) noexcept -> std::partial_ordering {
         if (a == b)
             return std::partial_ordering::equivalent;

@@ -171,10 +171,10 @@ private:
      *          - (non-null, non-null) and equal type => lexical form ordering
      *          - (non-null, non-null) and different type => type ordering
      *
-     * @return the ordering of the values of this and other; nullopt if no comparison operator exists for them (a type error).
-     *      An operator can give unordered, e.g. for NaN.
+     * @return the ordering of the values of this and other; an error if no comparison operator exists for them
+     *      (a type error) or if the operator failed. An operator can give unordered, e.g. for NaN.
      */
-    std::optional<std::partial_ordering> compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+    std::expected<std::partial_ordering, datatypes::DynamicError> compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
 
     /**
      * FILTER result of a comparison operator that holds for the accepted orderings
@@ -192,10 +192,10 @@ private:
      * @param rhs the right-hand side literal of the comparison
      * @return the ordering of the values of lhs and rhs
      */
-    static std::partial_ordering compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                                 datatypes::registry::DatatypeIDView const &datatype,
-                                                                 Literal const &lhs,
-                                                                 Literal const &rhs);
+    static std::expected<std::partial_ordering, datatypes::DynamicError> compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                                                         datatypes::registry::DatatypeIDView const &datatype,
+                                                                                                         Literal const &lhs,
+                                                                                                         Literal const &rhs);
 
     /**
      * get the DatatypeIDView for the datatype of *this,

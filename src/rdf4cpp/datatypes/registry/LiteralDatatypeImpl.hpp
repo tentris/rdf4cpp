@@ -401,7 +401,11 @@ template<util::ConstexprString type_iri>
 struct Comparable {
     using cpp_type = typename DatatypeMapping<type_iri>::cpp_datatype;
 
-    inline static std::partial_ordering compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    /**
+     * @return the ordering of lhs and rhs, unordered if they have no order (e.g. NaN),
+     *      or an error if the comparison failed (e.g. an overflow)
+     */
+    inline static std::expected<std::partial_ordering, DynamicError> compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
         return lhs <=> rhs;
     }
 };
