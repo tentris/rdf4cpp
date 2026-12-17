@@ -528,7 +528,7 @@ namespace rdf4cpp {
              * @param other
              * @return
              */
-            constexpr BigDecimal operator-=(BigDecimal const &other) noexcept {
+            constexpr BigDecimal &operator-=(BigDecimal const &other) noexcept {
                 *this = *this - other;
                 return *this;
             }
