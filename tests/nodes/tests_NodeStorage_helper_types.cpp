@@ -58,6 +58,32 @@ TEST_SUITE("NodeStorage helper types") {
         CHECK_EQ(freelist.occupy_next_available(), 71);
     }
 
+    TEST_CASE("BiDirFlatMap with a hash from the caller") {
+        struct CountingHash {
+            size_t *calls;
+
+            size_t operator()(std::string_view const view) const noexcept {
+                ++*calls;
+                return std::hash<std::string_view>{}(view);
+            }
+        };
+
+        size_t calls = 0;
+        BiDirFlatMap<uint64_t, std::string, std::string_view, CountingHash> map{CountingHash{&calls}};
+
+        auto const hash = map.hash("a");
+        CHECK_EQ(map.lookup_id("a", hash), 0);
+        auto const id = map.insert_assume_not_present_hashed("a", hash);
+        CHECK_EQ(map.lookup_id("a", hash), id);
+        CHECK_EQ(calls, 1); // only map.hash hashed the view
+
+        // same result as the functions that hash the view themselves
+        CHECK_EQ(map.lookup_id("a"), id);
+        CHECK_NE(map.insert_assume_not_present("b"), id);
+        CHECK_EQ(map.lookup_id("b", map.hash("b")), id + 1);
+        CHECK_EQ(calls, 4);
+    }
+
     TEST_CASE("integration test") {
         using namespace rdf4cpp;
         using namespace rdf4cpp::storage;

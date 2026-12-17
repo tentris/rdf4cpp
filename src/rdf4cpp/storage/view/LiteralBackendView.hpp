@@ -47,7 +47,20 @@ struct ValueLiteralBackendView {
     template<datatypes::FixedIdLiteralDatatype Contained>
     [[nodiscard]] size_t hash() const noexcept {
         RDF4CPP_ASSERT(Contained::fixed_id == datatype);
-        return dice::hash::dice_hash_templates<::dice::hash::Policies::wyhash>::dice_hash(std::any_cast<typename Contained::cpp_type const &>(value));
+        auto const &self_val = std::any_cast<typename Contained::cpp_type const &>(value);
+
+        using nl = std::numeric_limits<typename Contained::cpp_type>;
+        using hasher = dice::hash::dice_hash_templates<::dice::hash::Policies::wyhash>;
+
+        if constexpr (nl::has_quiet_NaN || nl::has_signaling_NaN) {
+            using std::isnan;
+            if (isnan(self_val)) {
+                // eq treats all NaNs as equal, so they must have the same hash (use canonical nan repr)
+                return hasher::dice_hash(nl::quiet_NaN());
+            }
+        }
+
+        return hasher::dice_hash(self_val);
     }
 };
 

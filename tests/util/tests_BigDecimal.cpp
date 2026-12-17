@@ -311,6 +311,8 @@ TEST_CASE("arithmetic") {
         Dec d{5, 0};
         d -= Dec{5, 1};
         CHECK_EQ(d, Dec{45, 1});
+        (d -= Dec{5, 1}) -= Dec{1, 0}; // -= returns a reference to d
+        CHECK_EQ(d, Dec{3, 0});
     }
     SUBCASE("*") {
         CHECK((Dec{2, 0} * Dec{2, 0}) == Dec{4, 0});

@@ -122,6 +122,31 @@ TEST_CASE_TEMPLATE("NodeStorage specialization uninlineable doubles", T, xsd::Do
     check_specialized_storage_usage<T>(unsyncns, test_values);
 }
 
+template<typename NS>
+void test_xsd_double_nan(NS &ns) {
+    auto const nan = std::numeric_limits<double>::quiet_NaN();
+    auto const id = ns.find_or_make_id(view::ValueLiteralBackendView{.datatype = xsd::Double::fixed_id, .value = nan});
+
+    // NaN != NaN, but each NaN is the same literal, also with other bits
+    for (auto const other : {nan, std::copysign(nan, -1.0)}) {
+        view::ValueLiteralBackendView const view{.datatype = xsd::Double::fixed_id, .value = other};
+        CHECK(ns.find_id(view) == id);
+        CHECK(ns.find_or_make_id(view) == id);
+    }
+
+    CHECK(ns.erase_literal(id));
+}
+
+TEST_CASE("NodeStorage specialization xsd:double NaN") {
+    test_xsd_double_nan(syncns);
+    test_xsd_double_nan(unsyncns);
+
+    auto const lit1 = Literal::make_typed_from_value<xsd::Double>(std::numeric_limits<double>::quiet_NaN());
+    auto const lit2 = Literal::make_typed<xsd::Double>("NaN");
+    CHECK(!lit1.backend_handle().is_inlined());
+    CHECK(lit1.backend_handle() == lit2.backend_handle());
+}
+
 TEST_CASE_TEMPLATE("NodeStorage specialization big negative numbers", T,
                    xsd::NonPositiveInteger, xsd::NegativeInteger) {
     std::array<typename T::cpp_type, 2> const test_values{
