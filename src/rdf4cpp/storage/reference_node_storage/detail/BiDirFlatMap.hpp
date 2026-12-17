@@ -393,7 +393,7 @@ public:
         auto it = std::find_if(beg, end, [id](backward_key_type const &k) noexcept {
             return k.id == id;
         });
-        RDF4CPP_ASSERT(it != backward_.end());
+        RDF4CPP_ASSERT(it != end);
 
         backward_.erase(it);
         value.reset();
