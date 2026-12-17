@@ -1,12 +1,15 @@
 #ifndef RDF4CPP_LITERALBACKENDHANDLE_HPP
 #define RDF4CPP_LITERALBACKENDHANDLE_HPP
 
+#include <rdf4cpp/Assert.hpp>
 #include <rdf4cpp/storage/identifier/NodeBackendID.hpp>
 
 #include <dice/hash.hpp>
 #include <dice/template-library/overloaded.hpp>
 
 #include <any>
+#include <cmath>
+#include <limits>
 #include <string_view>
 
 namespace rdf4cpp::storage::view {
@@ -27,12 +30,24 @@ struct ValueLiteralBackendView {
 
     template<datatypes::FixedIdLiteralDatatype Contained>
     [[nodiscard]] bool eq(typename Contained::cpp_type const &other) const noexcept {
-        return *std::any_cast<typename Contained::cpp_type>(&value) == other;
+        RDF4CPP_ASSERT(Contained::fixed_id == datatype);
+        auto const &self_val = std::any_cast<typename Contained::cpp_type const &>(value);
+
+        using nl = std::numeric_limits<typename Contained::cpp_type>;
+        if constexpr (nl::has_quiet_NaN || nl::has_signaling_NaN) {
+            using std::isnan;
+            if (isnan(self_val) && isnan(other)) {
+                return true;
+            }
+        }
+
+        return self_val == other;
     }
 
     template<datatypes::FixedIdLiteralDatatype Contained>
     [[nodiscard]] size_t hash() const noexcept {
-        return dice::hash::dice_hash_templates<::dice::hash::Policies::wyhash>::dice_hash(*std::any_cast<typename Contained::cpp_type>(&value));
+        RDF4CPP_ASSERT(Contained::fixed_id == datatype);
+        return dice::hash::dice_hash_templates<::dice::hash::Policies::wyhash>::dice_hash(std::any_cast<typename Contained::cpp_type const &>(value));
     }
 };
 
