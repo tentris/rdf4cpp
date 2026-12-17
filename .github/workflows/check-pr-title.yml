@@ -25,7 +25,7 @@ jobs:
           # The environment keeps it out of the script text.
           PR_TITLE: ${{ github.event.pull_request.title }}
           # Keep the list in sync with .github/pull_request_template.md.
-          TYPES: feat|enhancement|fix|perf|security|refactor|build|bump|integrate|doc
+          TYPES: feat|enhancement|fix|perf|security|refactor|build|bump|integrate|doc|chore
         run: |
           pattern="^(${TYPES}): [^[:space:]]"
           if [[ $PR_TITLE =~ $pattern ]]; then
