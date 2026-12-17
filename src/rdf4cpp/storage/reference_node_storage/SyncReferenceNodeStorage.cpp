@@ -71,9 +71,12 @@ template<bool create_if_not_present, typename Storage>
 static identifier::NodeBackendID lookup_or_insert_impl(typename Storage::backend_view_type const &view,
                                                        Storage &storage) noexcept(!create_if_not_present) {
 
+    size_t view_hash;
+
     {
         std::shared_lock lock{storage.mutex};
-        if (auto const id = storage.mapping.lookup_id(view); id != typename Storage::backend_id_type{}) {
+        view_hash = storage.mapping.hash(view);
+        if (auto const id = storage.mapping.lookup_id(view, view_hash); id != typename Storage::backend_id_type{}) {
             return Storage::from_storage_id(id, view);
         }
     }
@@ -84,11 +87,11 @@ static identifier::NodeBackendID lookup_or_insert_impl(typename Storage::backend
         std::unique_lock lock{storage.mutex};
 
         // check again, might have changed between unlocking of shared_lock and locking of unique_lock
-        if (auto const id = storage.mapping.lookup_id(view); id != typename Storage::backend_id_type{}) {
+        if (auto const id = storage.mapping.lookup_id(view, view_hash); id != typename Storage::backend_id_type{}) {
             return Storage::from_storage_id(id, view);
         }
 
-        auto const id = storage.mapping.insert_assume_not_present(view);
+        auto const id = storage.mapping.insert_assume_not_present_hashed(view, view_hash);
         return Storage::from_storage_id(id, view);
     }
 }

@@ -63,14 +63,15 @@ template<bool create_if_not_present, typename Storage>
 static identifier::NodeBackendID lookup_or_insert_impl(typename Storage::backend_view_type const &view,
                                                        Storage &storage) noexcept(!create_if_not_present) {
 
-    if (auto const id = storage.mapping.lookup_id(view); id != typename Storage::backend_id_type{}) {
+    auto const view_hash = storage.mapping.hash(view);
+    if (auto const id = storage.mapping.lookup_id(view, view_hash); id != typename Storage::backend_id_type{}) {
         return Storage::from_storage_id(id, view);
     }
 
     if constexpr (!create_if_not_present) {
         return identifier::NodeBackendID{};
     } else {
-        auto const id = storage.mapping.insert_assume_not_present(view);
+        auto const id = storage.mapping.insert_assume_not_present_hashed(view, view_hash);
         return Storage::from_storage_id(id, view);
     }
 }
