@@ -404,6 +404,7 @@ struct Comparable {
     /**
      * @return the ordering of lhs and rhs, unordered if they have no order (e.g. NaN),
      *      or an error if the comparison failed (e.g. an overflow)
+     * @note DynamicError::Unsupported means that no operator applies to lhs and rhs, do not return it for a failure
      */
     inline static std::expected<std::partial_ordering, DynamicError> compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
         return lhs <=> rhs;

@@ -1273,9 +1273,12 @@ std::strong_ordering Literal::order(Literal const &other) const {
 }
 
 TriBool Literal::eq(Literal const &other) const {
-    auto const res = this->compare_is(other, std::partial_ordering::equivalent);
-    if (res != TriBool::Err || this->null() || other.null()) {
-        return res;
+    auto const res = this->compare_impl(other);
+    if (res.has_value()) {
+        return *res == std::partial_ordering::equivalent;
+    }
+    if (res.error() != datatypes::DynamicError::Unsupported || this->null() || other.null()) {
+        return TriBool::Err; // the operator failed, or an operand is unbound
     }
 
     // No operator gave a result, so "=" is RDFterm-equal: true for the same term, else a type error.
