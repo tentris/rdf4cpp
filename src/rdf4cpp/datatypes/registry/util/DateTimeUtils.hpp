@@ -244,6 +244,27 @@ static inline std::expected<std::partial_ordering, DynamicError> compare_time_po
         return std::unexpected(DynamicError::OverOrUnderFlow);
     }
 }
+
+/**
+ * Total order of two time values: the instants first, then the timezones (no timezone first, then by offset).
+ * Two equal instants with different timezones are different literals.
+ *
+ * @param instant_cmp the result of compare for the two values
+ */
+static inline std::expected<std::strong_ordering, DynamicError> order_time_points(std::expected<std::partial_ordering, DynamicError> const &instant_cmp,
+                                                                                 rdf4cpp::OptionalTimezone const &atz,
+                                                                                 rdf4cpp::OptionalTimezone const &btz) noexcept {
+    if (!instant_cmp.has_value()) {
+        return std::unexpected(instant_cmp.error());
+    }
+    if (*instant_cmp == std::partial_ordering::less) {
+        return std::strong_ordering::less;
+    }
+    if (*instant_cmp == std::partial_ordering::greater) {
+        return std::strong_ordering::greater;
+    }
+    return atz <=> btz;
+}
 template<std::unsigned_integral T>
 constexpr T number_of_bits(T x) noexcept {
     return x < 2 ? x : 1 + number_of_bits(x >> 1);

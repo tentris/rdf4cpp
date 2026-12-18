@@ -95,6 +95,11 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_
 }
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_dateTime>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
+}
+
+template<>
 std::expected<capabilities::Timepoint<xsd_dateTime>::timepoint_sub_result_cpp_type, DynamicError>
 capabilities::Timepoint<xsd_dateTime>::timepoint_sub(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return util::timepoint_sub(lhs, rhs);

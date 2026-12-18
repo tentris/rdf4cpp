@@ -163,18 +163,35 @@ private:
      * @brief the implementation of the value comparison function
      *
      * @param other the literal to compare to
-     * @param out_alternative_ordering optional out parameter to receive an alternative ordering (for ordering extensions).
-     *      Note: If present it is expected to be defaulted to std::strong_ordering::equivalent.
-     *      It is populated based on the following rules:
-     *          - (null, non-null) => less
-     *          - (non-null, null) => greater
-     *          - (non-null, non-null) and equal type => lexical form ordering
-     *          - (non-null, non-null) and different type => type ordering
-     *
      * @return the ordering of the values of this and other; an error if no comparison operator exists for them
      *      (a type error) or if the operator failed. An operator can give unordered, e.g. for NaN.
      */
-    std::expected<std::partial_ordering, datatypes::DynamicError> compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+    std::expected<std::partial_ordering, datatypes::DynamicError> compare_impl(Literal const &other) const;
+
+    /**
+     * the result type of the DatatypeEntry function that fptr names
+     */
+    template<auto fptr>
+    using values_cmp_result_t = decltype((std::declval<datatypes::registry::DatatypeRegistry::DatatypeEntry const &>().*fptr)(std::declval<std::any const &>(), std::declval<std::any const &>()));
+
+    /**
+     * @brief compares the values of two non-null literals with the functions of their (common) datatype
+     *
+     * @tparam fptr the DatatypeEntry member to compare with (compare_fptr or order_fptr)
+     * @tparam inlined_fptr the InliningOps member that belongs to fptr
+     * @param other the literal to compare to
+     * @param this_datatype the datatype of this
+     * @param this_entry the registry entry of this_datatype, nullptr if it is not registered
+     * @param other_datatype the datatype of other
+     * @param other_entry the registry entry of other_datatype, nullptr if it is not registered
+     * @return the result of the function; DynamicError::Unsupported if this and other have no such function
+     */
+    template<auto fptr, auto inlined_fptr>
+    values_cmp_result_t<fptr> compare_values(Literal const &other,
+                                             datatypes::registry::DatatypeIDView this_datatype,
+                                             datatypes::registry::DatatypeRegistry::DatatypeEntry const *this_entry,
+                                             datatypes::registry::DatatypeIDView other_datatype,
+                                             datatypes::registry::DatatypeRegistry::DatatypeEntry const *other_entry) const;
 
     /**
      * FILTER result of a comparison operator that holds for the accepted orderings
@@ -192,10 +209,11 @@ private:
      * @param rhs the right-hand side literal of the comparison
      * @return the ordering of the values of lhs and rhs
      */
-    static std::expected<std::partial_ordering, datatypes::DynamicError> compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                                                                         datatypes::registry::DatatypeIDView const &datatype,
-                                                                                                         Literal const &lhs,
-                                                                                                         Literal const &rhs);
+    template<auto fptr, auto inlined_fptr>
+    static values_cmp_result_t<fptr> compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                     datatypes::registry::DatatypeIDView const &datatype,
+                                                                     Literal const &lhs,
+                                                                     Literal const &rhs);
 
     /**
      * get the DatatypeIDView for the datatype of *this,
@@ -311,6 +329,19 @@ private:
     auto serialize_lexical_form_impl(C &&consume) const;
 
     [[nodiscard]] Literal cast_impl(datatypes::registry::DatatypeIDView target_dtid, storage::DynNodeStoragePtr node_storage) const;
+
+    /**
+     * Casts a value to a datatype that has a cast-only source (see datatypes::registry::capabilities::CastableFrom)
+     *
+     * @param value the value to cast
+     * @param value_e the registry entry of the datatype of value
+     * @param target_e the registry entry of the target datatype
+     * @return value as target datatype; std::nullopt if the target has no cast-only source
+     *      or if value does not cast to that source
+     */
+    [[nodiscard]] static std::optional<std::any> cast_via_cast_source(std::any const &value,
+                                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
+                                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) noexcept;
 
     explicit Literal(storage::identifier::NodeBackendHandle handle) noexcept;
 
@@ -867,6 +898,10 @@ public:
                 return std::nullopt;
             }
             return std::any_cast<typename T::cpp_type const &>(target_value->value);
+        }
+
+        if (auto const target_value = cast_via_cast_source(this->value(), *this_e, *target_e); target_value.has_value()) {
+            return std::any_cast<typename T::cpp_type const &>(*target_value);
         }
 
         // no conversion found

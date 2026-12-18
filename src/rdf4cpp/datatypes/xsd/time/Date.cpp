@@ -77,12 +77,18 @@ capabilities::Promotable<xsd_date>::promoted_cpp_type<0> capabilities::Promotabl
 template<>
 template<>
 std::expected<capabilities::Promotable<xsd_date>::cpp_type, DynamicError> capabilities::Promotable<xsd_date>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
-    return std::make_pair(YearMonthDay{std::chrono::floor<std::chrono::days>(value.first)}, value.second);
+    // not floor<std::chrono::days>, its 32 bit day count overflows for large years
+    return std::make_pair(rdf4cpp::util::deconstruct_timepoint(value.first).first, value.second);
 }
 
 template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_date>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return rdf4cpp::datatypes::registry::util::compare_time_points(date_to_tp(lhs.first), lhs.second, date_to_tp(rhs.first), rhs.second);
+}
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_date>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
 }
 
 template<>
