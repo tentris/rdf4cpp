@@ -147,6 +147,39 @@ TEST_CASE("NodeStorage specialization xsd:double NaN") {
     CHECK(lit1.backend_handle() == lit2.backend_handle());
 }
 
+TEST_CASE_TEMPLATE("NodeStorage specialization xsd:double 0.0 and -0.0 are two literals", NS,
+                   reference_node_storage::SyncReferenceNodeStorage, reference_node_storage::UnsyncReferenceNodeStorage) {
+    auto const make_view = [](double const value) {
+        return view::ValueLiteralBackendView{.datatype = xsd::Double::fixed_id, .value = value};
+    };
+
+    // 0 = -0, but each zero is another literal
+    // only some table layouts compare the two zeros, so check many layouts
+    for (size_t fill = 0; fill < 200; ++fill) {
+        CAPTURE(fill);
+        NS ns{};
+        for (size_t ix = 0; ix < fill; ++ix) {
+            (void) ns.find_or_make_id(make_view(1e300 + static_cast<double>(ix) * 1e285));
+        }
+
+        auto const zero = ns.find_or_make_id(make_view(0.0));
+        CHECK(ns.find_id(make_view(-0.0)) == identifier::NodeBackendID{});
+        CHECK(ns.find_or_make_id(make_view(-0.0)) != zero);
+    }
+}
+
+TEST_CASE("xsd:float NaN is the same literal for all NaN bits") {
+    auto const nan = Literal::make_typed<xsd::Float>("NaN");
+    auto const zero = Literal::make_typed<xsd::Float>("0");
+
+    // NaN != NaN, but each NaN is the same literal, also with other bits
+    for (auto const &other : {Literal::make_typed_from_value<xsd::Float>(-std::numeric_limits<float>::quiet_NaN()), zero.div(zero)}) {
+        CHECK(other.lexical_form() == "NaN");
+        CHECK(other.backend_handle() == nan.backend_handle());
+        CHECK(other.eq(nan) == TriBool::False);
+    }
+}
+
 TEST_CASE_TEMPLATE("NodeStorage specialization big negative numbers", T,
                    xsd::NonPositiveInteger, xsd::NegativeInteger) {
     std::array<typename T::cpp_type, 2> const test_values{

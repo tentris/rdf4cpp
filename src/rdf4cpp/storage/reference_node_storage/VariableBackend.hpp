@@ -11,12 +11,10 @@ struct VariableBackend {
     using view_type = view::VariableBackendView;
     using id_type = identifier::NodeID;
 
-    size_t hash;
     dice::template_library::static_string name;
     bool is_anonymous;
 
-    explicit VariableBackend(view_type const &view) noexcept : hash{view.hash()},
-                                                               name{view.name},
+    explicit VariableBackend(view_type const &view) noexcept : name{view.name},
                                                                is_anonymous{view.is_anonymous} {
     }
 
