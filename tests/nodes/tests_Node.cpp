@@ -311,6 +311,13 @@ TEST_CASE("comparison operators: NaN and literals without a comparison operator"
         check(Literal::make_typed<owl::Real>("1.5"), nan_double, type_error);
     }
 
+    SUBCASE("owl:real 0/0 has no comparison operator") {
+        // the owl:real value space has no NaN, so "=" is RDFterm-equal
+        auto const nan_real = Literal::make_typed<owl::Real>("0").div(Literal::make_typed<owl::Real>("0"));
+        check(nan_real, nan_real, same_term);
+        check(nan_real, Literal::make_typed<owl::Real>("1"), type_error);
+    }
+
     SUBCASE("the same term in two node storages") {
         reference_node_storage::SyncReferenceNodeStorage other_ns{};
         auto const other_unknown = Literal::make_typed("abc", IRI{"http://example.org/unknown", other_ns}, other_ns);

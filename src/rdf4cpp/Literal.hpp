@@ -1108,11 +1108,13 @@ public:
 
     /**
      * Equivalent to this->compare(other)
+     * @note can be unordered where operator== is true (RDFterm-equal), see compare
      */
     std::partial_ordering operator<=>(Literal const &other) const;
 
     /**
      * Equivalent to this->eq(other)
+     * @note can be true where operator<=> is unordered (RDFterm-equal), see compare
      */
     bool operator==(Literal const &other) const;
 

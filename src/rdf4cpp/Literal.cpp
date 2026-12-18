@@ -1162,11 +1162,8 @@ std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_i
         // Without the check for is_fixed() we would allow all datatypes (even unknown/uncomparable) ones to be compared using equality.
         // This check however is somewhat of a workaround; it just happens to work correctly because all known (fixed) types happen to be comparable.
         // If one of our datatypes was not comparable, it would fail in the following scenario:
-        //     "abc"^^custom =  "abc"^^custom => true
-        //     "abc"^^custom != "abc"^^custom => false
-        //     "abc"^^custom =  "cde"^^custom => null
-        //     "abc"^^custom != "cde"^^custom => null
-        // As you can see the behaviour would be inconsistent.
+        //     "abc"^^custom <= "abc"^^custom => true instead of null
+        // "=" and "!=" are not affected, Literal::eq falls back to RDFterm-equal.
         // TODO we should probably fix this properly if we ever add a non-comparable type
 
         // Without the check for double/float two NaNs would compare equal
@@ -1245,6 +1242,8 @@ TriBool Literal::compare_is(Literal const &other, Ord ...accepted) const {
 
     // An operator can give no order (e.g. for NaN). Then each comparison is false, it is not an error
     // - https://www.w3.org/TR/xpath-functions/#comp.numeric
+    // - https://www.w3.org/TR/xmlschema11-2/#order
+    // - https://www.w3.org/TR/sparql11-query/#operatorExtensibility
     return ((*res == accepted) || ...);
 }
 
@@ -1253,6 +1252,11 @@ std::partial_ordering Literal::compare(Literal const &other) const {
 }
 
 std::strong_ordering Literal::order(Literal const &other) const {
+    if (this->handle_ == other.handle_) {
+        // the same term, also for NaN
+        return std::strong_ordering::equivalent;
+    }
+
     // default to equivalent; as required by compare_impl
     // see doc for compare_impl
     std::strong_ordering alternative_cmp_res = std::strong_ordering::equivalent;

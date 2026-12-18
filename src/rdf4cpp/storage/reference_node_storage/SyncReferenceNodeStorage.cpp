@@ -71,11 +71,10 @@ template<bool create_if_not_present, typename Storage>
 static identifier::NodeBackendID lookup_or_insert_impl(typename Storage::backend_view_type const &view,
                                                        Storage &storage) noexcept(!create_if_not_present) {
 
-    size_t view_hash;
+    auto const view_hash = storage.mapping.hash(view);
 
     {
         std::shared_lock lock{storage.mutex};
-        view_hash = storage.mapping.hash(view);
         if (auto const id = storage.mapping.lookup_id(view, view_hash); id != typename Storage::backend_id_type{}) {
             return Storage::from_storage_id(id, view);
         }

@@ -58,7 +58,8 @@ std::expected<capabilities::Default<xsd_float>::cpp_type, DynamicError> capabili
 
 template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_float>::try_into_inlined(cpp_type const &value) noexcept {
-    return util::pack<storage::identifier::LiteralID>(value);
+    // all NaNs are the same literal, so they must have the same bits
+    return util::pack<storage::identifier::LiteralID>(std::isnan(value) ? std::numeric_limits<cpp_type>::quiet_NaN() : value);
 }
 
 template<>

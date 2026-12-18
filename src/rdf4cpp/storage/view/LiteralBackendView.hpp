@@ -28,20 +28,22 @@ struct ValueLiteralBackendView {
     identifier::LiteralType datatype;
     std::any value;
 
+    // the same rules as hash: all NaNs are one value, 0.0 and -0.0 are two values
+    template<typename T>
+    [[nodiscard]] static bool value_eq(T const &lhs, T const &rhs) noexcept {
+        using nl = std::numeric_limits<T>;
+        if constexpr (nl::has_quiet_NaN || nl::has_signaling_NaN) {
+            using std::isnan, std::signbit;
+            return isnan(lhs) ? isnan(rhs) : (lhs == rhs && signbit(lhs) == signbit(rhs));
+        } else {
+            return lhs == rhs;
+        }
+    }
+
     template<datatypes::FixedIdLiteralDatatype Contained>
     [[nodiscard]] bool eq(typename Contained::cpp_type const &other) const noexcept {
         RDF4CPP_ASSERT(Contained::fixed_id == datatype);
-        auto const &self_val = std::any_cast<typename Contained::cpp_type const &>(value);
-
-        using nl = std::numeric_limits<typename Contained::cpp_type>;
-        if constexpr (nl::has_quiet_NaN || nl::has_signaling_NaN) {
-            using std::isnan;
-            if (isnan(self_val) && isnan(other)) {
-                return true;
-            }
-        }
-
-        return self_val == other;
+        return value_eq(std::any_cast<typename Contained::cpp_type const &>(value), other);
     }
 
     template<datatypes::FixedIdLiteralDatatype Contained>

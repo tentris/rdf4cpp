@@ -805,3 +805,18 @@ TEST_CASE("misc") {
         CHECK(Literal::make_typed<datatypes::xsd::Date>("2001-01-01Z") <= query);
     }
 }
+
+// keep this test case last: on failure it can end the process
+TEST_CASE("dateTime comparison with an overflow is an error") {
+    using namespace rdf4cpp;
+
+    // the timezone moves the time point out of range: err:FODT0001
+    // do not print a, its lexical form also overflows
+    auto const a = Literal::make_typed_from_value<datatypes::xsd::DateTime>(std::make_pair(TimePoint::max(), Timezone{std::chrono::hours{-14}}));
+    auto const b = Literal::make_typed<datatypes::xsd::DateTime>("2020-01-01T00:00:00Z");
+
+    CHECK(a.lt(b) == TriBool::Err);
+    CHECK(a.le(b) == TriBool::Err);
+    CHECK(a.gt(b) == TriBool::Err);
+    CHECK(a.ge(b) == TriBool::Err);
+}
