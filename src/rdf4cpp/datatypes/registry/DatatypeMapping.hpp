@@ -30,6 +30,15 @@ struct DatatypePromotionSpecializationOverride {
 };
 
 /**
+ * Mapping type_iri -> datatype that can be cast to it without an implicit conversion (they do not compare)
+ * @note cast_source must be LiteralDatatype
+ */
+template<util::ConstexprString type_iri>
+struct DatatypeCastSourceMapping {
+    using cast_source = std::false_type;
+};
+
+/**
  * Mapping type_iri -> supertype of itself
  * @note supertype must be LiteralDatatype
  */

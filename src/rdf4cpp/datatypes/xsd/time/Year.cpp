@@ -37,6 +37,11 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_
 }
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gYear>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
+}
+
+template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_gYear>::try_into_inlined(cpp_type const &value) noexcept {
     if (value.second.has_value()) [[unlikely]] {
         return std::nullopt;
@@ -51,14 +56,7 @@ capabilities::Inlineable<xsd_gYear>::cpp_type capabilities::Inlineable<xsd_gYear
 }
 
 template<>
-template<>
-capabilities::Promotable<xsd_gYear>::promoted_cpp_type<0> capabilities::Promotable<xsd_gYear>::promote<0>(cpp_type const &value) noexcept {
-    return std::make_pair(YearMonthDay{value.first, rdf4cpp::util::time_point_replacement_date.month(), rdf4cpp::util::time_point_replacement_date.day()}, value.second);
-}
-
-template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gYear>::cpp_type, DynamicError> capabilities::Promotable<xsd_gYear>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
+std::expected<capabilities::CastableFrom<xsd_gYear>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gYear>::cast_from(cast_source_cpp_type const &value) noexcept {
     return std::make_pair(value.first.year(), value.second);
 }
 #endif
@@ -67,6 +65,6 @@ template struct LiteralDatatypeImpl<xsd_gYear,
                                     capabilities::Comparable,
                                     capabilities::FixedId,
                                     capabilities::Inlineable,
-                                    capabilities::Promotable>;
+                                    capabilities::CastableFrom>;
 
 }

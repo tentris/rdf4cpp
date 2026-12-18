@@ -49,6 +49,20 @@ template<std::floating_point F>
     return rounded;
 }
 
+/**
+ * Total floating point ordering with a single NaN (instead of +-NaN)
+ */
+template<std::floating_point F>
+[[nodiscard]] std::strong_ordering xsd_float_order(F const lhs, F const rhs) noexcept {
+    if (std::isnan(lhs) || std::isnan(rhs)) {
+        // unlike IEEE754, XSD has only one NaN (https://www.w3.org/TR/xmlschema11-2/#sec-vs-float, https://www.w3.org/TR/xmlschema11-2/#sec-vs-double)
+        // we order it after all other numbers
+        return std::isnan(lhs) <=> std::isnan(rhs);
+    }
+
+    return std::strong_order(lhs, rhs);
+}
+
 } // namespace rdf4cpp::datatypes::registry::util
 
 #endif // RDF4CPP_DATATYPES_NUMERICUTIL_HPP

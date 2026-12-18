@@ -43,6 +43,9 @@ template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_duration>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
 std::expected<capabilities::Duration<xsd_duration>::cpp_type, DynamicError>
 capabilities::Duration<xsd_duration>::duration_add(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 

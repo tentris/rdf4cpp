@@ -18,8 +18,8 @@ struct DatatypeMapping<xsd_gYearMonth> {
     using cpp_datatype = std::pair<rdf4cpp::YearMonth, rdf4cpp::OptionalTimezone>;
 };
 template<>
-struct DatatypePromotionMapping<xsd_gYearMonth> {
-    using promoted = xsd::Date;
+struct DatatypeCastSourceMapping<xsd_gYearMonth> {
+    using cast_source = xsd::Date;
 };
 
 
@@ -39,19 +39,17 @@ template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gYearMonth>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
-template<>
-capabilities::Promotable<xsd_gYearMonth>::promoted_cpp_type<0> capabilities::Promotable<xsd_gYearMonth>::promote<0>(cpp_type const &value) noexcept;
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gYearMonth>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gYearMonth>::cpp_type, DynamicError> capabilities::Promotable<xsd_gYearMonth>::demote<0>(promoted_cpp_type<0> const &value) noexcept;
+std::expected<capabilities::CastableFrom<xsd_gYearMonth>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gYearMonth>::cast_from(cast_source_cpp_type const &value) noexcept;
 #endif
 
 extern template struct LiteralDatatypeImpl<xsd_gYearMonth,
                                            capabilities::Comparable,
                                            capabilities::FixedId,
                                            capabilities::Inlineable,
-                                           capabilities::Promotable>;
+                                           capabilities::CastableFrom>;
 
 }  // namespace rdf4cpp::datatypes::registry
 
@@ -61,7 +59,7 @@ struct GYearMonth : registry::LiteralDatatypeImpl<registry::xsd_gYearMonth,
                                                   registry::capabilities::Comparable,
                                                   registry::capabilities::FixedId,
                                                   registry::capabilities::Inlineable,
-                                                  registry::capabilities::Promotable> {};
+                                                  registry::capabilities::CastableFrom> {};
 
 }  // namespace rdf4cpp::datatypes::xsd
 

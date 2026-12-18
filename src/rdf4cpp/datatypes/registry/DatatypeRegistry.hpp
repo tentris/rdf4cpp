@@ -59,11 +59,13 @@ struct DatatypeRegistry {
     using predicate_fptr_t = bool (*)(std::any const &) noexcept;
 
     using compare_fptr_t = std::expected<std::partial_ordering, DynamicError> (*)(std::any const &, std::any const &) noexcept;
+    using order_fptr_t = std::expected<std::strong_ordering, DynamicError> (*)(std::any const &, std::any const &) noexcept;
 
     /**
      * Compares two inlined values of the same datatype directly from their payloads.
      */
     using compare_inlined_fptr_t = std::expected<std::partial_ordering, DynamicError> (*)(storage::identifier::LiteralID, storage::identifier::LiteralID) noexcept;
+    using order_inlined_fptr_t = std::expected<std::strong_ordering, DynamicError> (*)(storage::identifier::LiteralID, storage::identifier::LiteralID) noexcept;
 
     using from_multiplicity_fptr_t = std::expected<util::AnyValue, DynamicError> (*)(uint64_t multiplicity) noexcept;
 
@@ -149,6 +151,13 @@ struct DatatypeRegistry {
         try_into_inlined_fptr_t try_into_inlined_fptr;
         from_inlined_fptr_t from_inlined_fptr;
         compare_inlined_fptr_t compare_inlined_fptr; // nullptr if the datatype is not comparable
+        order_inlined_fptr_t order_inlined_fptr; // nullptr if the datatype is not comparable
+    };
+
+    struct CastSourceOps {
+        DatatypeIDView cast_source_type;
+
+        RuntimeConversionEntry::inverted_convert_fptr_t cast_from; // cast_source -> this datatype
     };
 
     struct DatatypeEntry {
@@ -163,10 +172,23 @@ struct DatatypeRegistry {
         std::optional<TimepointOps> timepoint_ops;
         std::optional<DurationOps> duration_ops;
         std::optional<InliningOps> inlining_ops;
+        std::optional<CastSourceOps> cast_source_ops;
 
         compare_fptr_t compare_fptr;
+        order_fptr_t order_fptr;
 
         RuntimeConversionTable conversion_table;
+
+        /**
+         * The group of this datatype for the total order of literals (Literal::order): its most super and then most promoted type.
+         * The values of two different datatypes have an order only if the datatypes are in the same group,
+         * all datatypes of a group have a common type with each other.
+         */
+        [[nodiscard]] DatatypeIDView order_group() const noexcept {
+            RDF4CPP_ASSERT(conversion_table.subtype_rank() > 0);
+            auto const s_off = conversion_table.subtype_rank() - 1;
+            return conversion_table.conversion_at_index(s_off, conversion_table.promotion_rank_at_level(s_off) - 1).target_type_id;
+        }
 
         inline static DatatypeEntry placeholder() noexcept {
             return DatatypeEntry{
@@ -179,7 +201,9 @@ struct DatatypeRegistry {
                     .timepoint_ops = std::nullopt,
                     .duration_ops = std::nullopt,
                     .inlining_ops = std::nullopt,
+                    .cast_source_ops = std::nullopt,
                     .compare_fptr = nullptr,
+                    .order_fptr = nullptr,
                     .conversion_table = RuntimeConversionTable::empty()};
         }
 
@@ -194,7 +218,9 @@ struct DatatypeRegistry {
                     .timepoint_ops = std::nullopt,
                     .duration_ops = std::nullopt,
                     .inlining_ops = std::nullopt,
+                    .cast_source_ops = std::nullopt,
                     .compare_fptr = nullptr,
+                    .order_fptr = nullptr,
                     .conversion_table = RuntimeConversionTable::empty()};
         }
     };
@@ -617,6 +643,24 @@ inline void DatatypeRegistry::add() noexcept {
         }
     }();
 
+    auto const cast_source_ops = []() -> std::optional<CastSourceOps> {
+        if constexpr (datatypes::CastableFromLiteralDatatype<LiteralDatatype_t>) {
+            return CastSourceOps{
+                    .cast_source_type = LiteralDatatype_t::cast_source::datatype_id,
+                    .cast_from = [](std::any const &value) noexcept -> std::expected<util::AnyValue, DynamicError> {
+                        auto const maybe_casted = LiteralDatatype_t::cast_from(std::any_cast<typename LiteralDatatype_t::cast_source_cpp_type const &>(value));
+
+                        if (!maybe_casted.has_value()) {
+                            return std::unexpected(maybe_casted.error());
+                        }
+
+                        return std::any{*maybe_casted};
+                    }};
+        } else {
+            return std::nullopt;
+        }
+    }();
+
     auto const ebv_fptr = []() -> ebv_fptr_t {
         if constexpr (datatypes::LogicalLiteralDatatype<LiteralDatatype_t>) {
             return [](std::any const &operand) noexcept -> bool {
@@ -628,9 +672,9 @@ inline void DatatypeRegistry::add() noexcept {
         }
     }();
 
-    auto const compare_fptr = []() -> compare_fptr_t {
+    auto const [compare_fptr, order_fptr] = []() -> std::pair<compare_fptr_t, order_fptr_t> {
         if constexpr (datatypes::ComparableLiteralDatatype<LiteralDatatype_t>) {
-            return [](std::any const &lhs, std::any const &rhs) noexcept -> std::expected<std::partial_ordering, DynamicError> {
+            auto const compare = [](std::any const &lhs, std::any const &rhs) noexcept -> std::expected<std::partial_ordering, DynamicError> {
                 // cast to a reference: std::any_cast<T> returns by value, so binding its result to
                 // `auto const &` would only extend the lifetime of a copy of the stored value
                 auto const &lhs_val = std::any_cast<typename LiteralDatatype_t::cpp_type const &>(lhs);
@@ -638,8 +682,17 @@ inline void DatatypeRegistry::add() noexcept {
 
                 return LiteralDatatype_t::compare(lhs_val, rhs_val);
             };
+
+            auto const order = [](std::any const &lhs, std::any const &rhs) noexcept -> std::expected<std::strong_ordering, DynamicError> {
+                auto const &lhs_val = std::any_cast<typename LiteralDatatype_t::cpp_type const &>(lhs);
+                auto const &rhs_val = std::any_cast<typename LiteralDatatype_t::cpp_type const &>(rhs);
+
+                return LiteralDatatype_t::order(lhs_val, rhs_val);
+            };
+
+            return {compare, order};
         } else {
-            return nullptr;
+            return {nullptr, nullptr};
         }
     }();
 
@@ -667,7 +720,9 @@ inline void DatatypeRegistry::add() noexcept {
             .timepoint_ops = timepoint_ops,
             .duration_ops = duration_ops,
             .inlining_ops = inlining_ops,
+            .cast_source_ops = cast_source_ops,
             .compare_fptr = compare_fptr,
+            .order_fptr = order_fptr,
             .conversion_table = RuntimeConversionTable::from_concrete<conversion_table_t>()};
 
     if constexpr (FixedIdLiteralDatatype<LiteralDatatype_t>) {
@@ -945,6 +1000,17 @@ DatatypeRegistry::InliningOps DatatypeRegistry::make_inlining_ops() noexcept {
                           storage::identifier::LiteralID rhs) noexcept -> std::expected<std::partial_ordering, DynamicError> {
                     return LiteralDatatype_t::compare(LiteralDatatype_t::from_inlined(lhs),
                                                       LiteralDatatype_t::from_inlined(rhs));
+                };
+            } else {
+                return nullptr;
+            }
+        }(),
+        .order_inlined_fptr = []() -> order_inlined_fptr_t {
+            if constexpr (datatypes::ComparableLiteralDatatype<LiteralDatatype_t>) {
+                return [](storage::identifier::LiteralID lhs,
+                          storage::identifier::LiteralID rhs) noexcept -> std::expected<std::strong_ordering, DynamicError> {
+                    return LiteralDatatype_t::order(LiteralDatatype_t::from_inlined(lhs),
+                                                    LiteralDatatype_t::from_inlined(rhs));
                 };
             } else {
                 return nullptr;

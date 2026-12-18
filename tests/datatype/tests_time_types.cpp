@@ -624,14 +624,27 @@ TEST_CASE("cross compare") {
     using namespace rdf4cpp;
 
     CHECK(Literal::make_typed<datatypes::xsd::Date>("2042-5-5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::Date>("2042-5-5") > Literal::make_typed<datatypes::xsd::GDay>("---5"));
-    CHECK(Literal::make_typed<datatypes::xsd::GDay>("---5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GMonth>("--5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GYear>("2043") > Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GYearMonth>("2043-5") > Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GMonthDay>("--5-5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::Time>("12:0:0") > Literal::make_typed<datatypes::xsd::DateTime>("1972-1-1T10:0:0"));
     CHECK(Literal::make_typed<datatypes::xsd::DateTimeStamp>("1972-12-31T12:0:0Z") > Literal::make_typed<datatypes::xsd::DateTime>("1972-12-31T10:0:0Z"));
+
+    // the g types and xsd:time have no implicit conversion, so they compare with no other datatype
+    // - https://github.com/tentris/rdf4cpp/issues/393
+    auto const date = Literal::make_typed<datatypes::xsd::Date>("2042-5-5");
+    auto const date_time = Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0");
+    for (auto const &lit : {Literal::make_typed<datatypes::xsd::GDay>("---5"),
+                            Literal::make_typed<datatypes::xsd::GMonth>("--5"),
+                            Literal::make_typed<datatypes::xsd::GYear>("2043"),
+                            Literal::make_typed<datatypes::xsd::GYearMonth>("2043-5"),
+                            Literal::make_typed<datatypes::xsd::GMonthDay>("--5-5"),
+                            Literal::make_typed<datatypes::xsd::Time>("12:0:0")}) {
+        CAPTURE(lit);
+
+        for (auto const &other : {date, date_time}) {
+            CHECK(lit.lt(other) == TriBool::Err);
+            CHECK(other.lt(lit) == TriBool::Err);
+            CHECK(lit.eq(other) == TriBool::Err);
+            CHECK(lit.compare(other) == std::partial_ordering::unordered);
+        }
+    }
 
     CHECK(Literal::make_typed<datatypes::xsd::YearMonthDuration>("P1Y") < Literal::make_typed<datatypes::xsd::Duration>("P1YT1H"));
     CHECK(Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT1H") < Literal::make_typed<datatypes::xsd::Duration>("P1YT1H"));
@@ -804,6 +817,47 @@ TEST_CASE("misc") {
         CHECK(Literal::make_typed<datatypes::xsd::Date>("2001-01-01") <= query);
         CHECK(Literal::make_typed<datatypes::xsd::Date>("2001-01-01Z") <= query);
     }
+}
+
+TEST_CASE("casts between date and time datatypes") {
+    using namespace rdf4cpp;
+    using namespace rdf4cpp::datatypes;
+
+    // source, then one cell for each target in the same order: Y is supported, N is not supported
+    // - https://www.w3.org/TR/xpath-functions-31/#casting-from-primitive-to-primitive
+    std::array<std::pair<Literal, std::string_view>, 8> const table{
+            std::pair{Literal::make_typed<xsd::DateTime>("2000-03-05T10:00:00"), "YYYYYYYY"},
+            std::pair{Literal::make_typed<xsd::Time>("10:00:00"), "NYNNNNNN"},
+            std::pair{Literal::make_typed<xsd::Date>("2000-03-05"), "YNYYYYYY"},
+            std::pair{Literal::make_typed<xsd::GYearMonth>("2000-03"), "NNNYNNNN"},
+            std::pair{Literal::make_typed<xsd::GYear>("2000"), "NNNNYNNN"},
+            std::pair{Literal::make_typed<xsd::GMonthDay>("--03-05"), "NNNNNYNN"},
+            std::pair{Literal::make_typed<xsd::GDay>("---05"), "NNNNNNYN"},
+            std::pair{Literal::make_typed<xsd::GMonth>("--03"), "NNNNNNNY"}};
+
+    for (auto const &[source, row] : table) {
+        for (size_t target_ix = 0; target_ix < table.size(); ++target_ix) {
+            auto const target = table[target_ix].first.datatype();
+            CAPTURE(source);
+            CAPTURE(target);
+
+            CHECK(source.cast(target).null() == (row[target_ix] == 'N'));
+        }
+    }
+
+    // a subtype casts as its supertype
+    auto const stamp = Literal::make_typed<xsd::DateTimeStamp>("2000-03-05T10:00:00Z");
+    CHECK(stamp.cast<xsd::Time>() == Literal::make_typed<xsd::Time>("10:00:00Z"));
+    CHECK(stamp.cast<xsd::GYear>() == Literal::make_typed<xsd::GYear>("2000Z"));
+
+    // xsd:dateTime goes down through xsd:date
+    CHECK(table[0].first.cast<xsd::GYearMonth>() == table[3].first);
+    CHECK(table[0].first.cast<xsd::GMonthDay>() == table[5].first);
+    CHECK(table[2].first.cast<xsd::GDay>() == table[6].first);
+
+    // a year that does not fit into std::chrono::days
+    auto const large = Literal::make_typed<xsd::DateTime>(std::format("{}-12-31T23:59:59", std::numeric_limits<int64_t>::max()));
+    CHECK(large.cast<xsd::Date>().lexical_form() == std::format("{}-12-31", std::numeric_limits<int64_t>::max()));
 }
 
 // keep this test case last: on failure it can end the process
