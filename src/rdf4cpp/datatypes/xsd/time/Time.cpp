@@ -69,7 +69,7 @@ capabilities::Inlineable<xsd_time>::cpp_type capabilities::Inlineable<xsd_time>:
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_time>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_time>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return registry::util::compare_time_points(rdf4cpp::util::construct_timepoint(rdf4cpp::util::time_point_replacement_date, lhs.first), lhs.second,
                                                rdf4cpp::util::construct_timepoint(rdf4cpp::util::time_point_replacement_date, rhs.first), rhs.second);
 }

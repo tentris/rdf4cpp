@@ -187,26 +187,29 @@ capabilities::Inlineable<xsd_duration>::cpp_type capabilities::Inlineable<xsd_du
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     static constexpr std::array<rdf4cpp::TimePoint, 4> to_compare{
             rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1696}, std::chrono::month{9}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
             rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1697}, std::chrono::month{2}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
             rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1903}, std::chrono::month{3}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
             rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1903}, std::chrono::month{7}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
     };
-    auto cmp = [lhs, rhs](const rdf4cpp::TimePoint& tp) noexcept {
+    auto cmp = [lhs, rhs](const rdf4cpp::TimePoint& tp) noexcept -> std::expected<std::partial_ordering, DynamicError> {
         try {
             auto l = registry::util::add_duration_to_date_time(tp, lhs);
             auto r = registry::util::add_duration_to_date_time(tp, rhs);
             return registry::util::compare_time_points(l, std::nullopt, r, std::nullopt);
         } catch (...) {
-            return std::partial_ordering::unordered;
+            return std::unexpected{DynamicError::OverOrUnderFlow};
         }
     };
-    std::partial_ordering o = cmp(to_compare[0]);
-    for (unsigned int i = 1; i < to_compare.size(); ++i) {
-        if (o != cmp(to_compare[i]))
-            return std::partial_ordering::unordered;
+    auto const o = cmp(to_compare[0]);
+    for (unsigned int i = 1; o.has_value() && i < to_compare.size(); ++i) {
+        auto const other = cmp(to_compare[i]);
+        if (!other.has_value())
+            return other;
+        if (o != other)
+            return std::partial_ordering::unordered; // the order depends on the start date
     }
     return o;
 }

@@ -31,7 +31,7 @@ bool capabilities::Default<xsd_gYear>::serialize_canonical_string(cpp_type const
 
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_gYear>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gYear>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_gYear>::try_into_inlined(cpp_type const &value) noexcept;

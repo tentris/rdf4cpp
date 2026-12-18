@@ -27,7 +27,10 @@ bool capabilities::Logical<owl_real>::effective_boolean_value(cpp_type const &va
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<owl_real>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<owl_real>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    if (boost::multiprecision::isnan(lhs) || boost::multiprecision::isnan(rhs)) {
+        return std::unexpected(DynamicError::Unsupported); // NaN is not a real number, so no operator applies
+    }
     if (lhs < rhs) {
         return std::partial_ordering::less;
     } else if (rhs < lhs) {

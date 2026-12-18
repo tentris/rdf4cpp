@@ -1088,10 +1088,10 @@ Literal Literal::numeric_unop_impl(OpSelect op_select, storage::DynNodeStoragePt
     return Literal::make_typed_unchecked(std::move(op_res.result_value->value), op_res.result_type_id, *result_entry, node_storage);
 }
 
-std::partial_ordering Literal::compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                               datatypes::registry::DatatypeIDView const &datatype,
-                                                               Literal const &lhs,
-                                                               Literal const &rhs) {
+std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                                                       datatypes::registry::DatatypeIDView const &datatype,
+                                                                                                       Literal const &lhs,
+                                                                                                       Literal const &rhs) {
     // rdf:langString does not inline its value, it inlines the language tag,
     // so its from_inlined is not usable here (see Literal::value)
     if (lhs.is_inlined() && rhs.is_inlined() && datatype != datatypes::rdf::LangString::datatype_id) {
@@ -1131,8 +1131,10 @@ std::partial_ordering Literal::compare_values_of_same_datatype(datatypes::regist
     return entry.compare_fptr(lhs.value(), rhs.value());
 }
 
-std::partial_ordering Literal::compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering) const {
+std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering) const {
     using datatypes::registry::DatatypeRegistry;
+    // there is no comparison operator for the operands
+    static constexpr std::unexpected no_operator{datatypes::DynamicError::Unsupported};
 
     if (this->handle_.null() || other.handle_.null()) {
         if (out_alternative_ordering != nullptr) {
@@ -1149,19 +1151,23 @@ std::partial_ordering Literal::compare_impl(Literal const &other, std::strong_or
 
         // "Apart from BOUND, COALESCE, NOT EXISTS and EXISTS, all functions and operators operate on RDF Terms and will produce a type error if any arguments are unbound."
         // - https://www.w3.org/TR/sparql11-query/#evaluation
-        return std::partial_ordering::unordered;
+        return no_operator;
     }
 
-    if (this->handle_.id().node_id().literal_type().is_fixed() && this->handle_ == other.handle_) {
+    if (auto const lt = this->handle_.id().node_id().literal_type(); lt.is_fixed()
+        && lt != datatypes::xsd::Double::fixed_id
+        && lt != datatypes::xsd::Float::fixed_id
+        && this->handle_ == other.handle_) {
+
         // Without the check for is_fixed() we would allow all datatypes (even unknown/uncomparable) ones to be compared using equality.
         // This check however is somewhat of a workaround; it just happens to work correctly because all known (fixed) types happen to be comparable.
         // If one of our datatypes was not comparable, it would fail in the following scenario:
-        //     "abc"^^custom =  "abc"^^custom => true
-        //     "abc"^^custom != "abc"^^custom => false
-        //     "abc"^^custom =  "cde"^^custom => null
-        //     "abc"^^custom != "cde"^^custom => null
-        // As you can see the behaviour would be inconsistent.
+        //     "abc"^^custom <= "abc"^^custom => true instead of null
+        // "=" and "!=" are not affected, Literal::eq falls back to RDFterm-equal.
         // TODO we should probably fix this properly if we ever add a non-comparable type
+
+        // Without the check for double/float two NaNs would compare equal
+
         return std::partial_ordering::equivalent;
     }
 
@@ -1182,11 +1188,11 @@ std::partial_ordering Literal::compare_impl(Literal const &other, std::strong_or
 
         if (this_entry == nullptr || this_entry->compare_fptr == nullptr) {
             calc_alt_ordering();
-            return std::partial_ordering::unordered;
+            return no_operator;
         }
 
         auto const res = compare_values_of_same_datatype(*this_entry, this_datatype, *this, other);
-        if (res == std::partial_ordering::equivalent || res == std::partial_ordering::unordered) {
+        if (res != std::partial_ordering::less && res != std::partial_ordering::greater) {
             // std::partial_ordering::equivalent is needed for cases like `"0.0"^^xsd:double <=? "-0.0"^^xsd:double`
             calc_alt_ordering();
         }
@@ -1200,14 +1206,14 @@ std::partial_ordering Literal::compare_impl(Literal const &other, std::strong_or
         auto const other_entry = DatatypeRegistry::get_entry(other_datatype);
 
         if (this_entry == nullptr || this_entry->compare_fptr == nullptr || other_entry == nullptr || other_entry->compare_fptr == nullptr) {
-            return std::partial_ordering::unordered;
+            return no_operator;
         }
 
         auto const equalizer = DatatypeRegistry::get_common_type_conversion(this_entry->conversion_table,
                                                                             other_entry->conversion_table);
 
         if (!equalizer.has_value()) {
-            return std::partial_ordering::unordered; // not convertible to common type
+            return no_operator; // not convertible to common type
         }
 
         auto const equalized_compare_fptr = [&]() {
@@ -1227,15 +1233,34 @@ std::partial_ordering Literal::compare_impl(Literal const &other, std::strong_or
     }
 }
 
+template<std::same_as<std::partial_ordering> ...Ord>
+TriBool Literal::compare_is(Literal const &other, Ord ...accepted) const {
+    auto const res = this->compare_impl(other);
+    if (!res.has_value()) {
+        return TriBool::Err;
+    }
+
+    // An operator can give no order (e.g. for NaN). Then each comparison is false, it is not an error
+    // - https://www.w3.org/TR/xpath-functions/#comp.numeric
+    // - https://www.w3.org/TR/xmlschema11-2/#order
+    // - https://www.w3.org/TR/sparql11-query/#operatorExtensibility
+    return ((*res == accepted) || ...);
+}
+
 std::partial_ordering Literal::compare(Literal const &other) const {
-    return this->compare_impl(other);
+    return this->compare_impl(other).value_or(std::partial_ordering::unordered);
 }
 
 std::strong_ordering Literal::order(Literal const &other) const {
+    if (this->handle_ == other.handle_) {
+        // the same term, also for NaN
+        return std::strong_ordering::equivalent;
+    }
+
     // default to equivalent; as required by compare_impl
     // see doc for compare_impl
     std::strong_ordering alternative_cmp_res = std::strong_ordering::equivalent;
-    auto const cmp_res = this->compare_impl(other, &alternative_cmp_res);
+    auto const cmp_res = this->compare_impl(other, &alternative_cmp_res).value_or(std::partial_ordering::unordered);
 
     if (cmp_res == std::partial_ordering::equivalent || cmp_res == std::partial_ordering::unordered) {
         // return alternative ordering instead
@@ -1248,7 +1273,23 @@ std::strong_ordering Literal::order(Literal const &other) const {
 }
 
 TriBool Literal::eq(Literal const &other) const {
-    return util::partial_weak_ordering_eq(this->compare(other), std::weak_ordering::equivalent);
+    auto const res = this->compare_impl(other);
+    if (res.has_value()) {
+        return *res == std::partial_ordering::equivalent;
+    }
+    if (res.error() != datatypes::DynamicError::Unsupported || this->null() || other.null()) {
+        return TriBool::Err; // the operator failed, or an operand is unbound
+    }
+
+    // No operator gave a result, so "=" is RDFterm-equal: true for the same term, else a type error.
+    // The same term can have another handle only in another node storage.
+    // - https://www.w3.org/TR/sparql11-query/#func-RDFterm-equal
+    if (this->handle_ == other.handle_
+        || (this->handle_.storage() != other.handle_.storage() && this->datatype_eq(other) && this->lexical_form() == other.lexical_form())) {
+        return TriBool::True;
+    }
+
+    return TriBool::Err;
 }
 
 Literal Literal::as_eq(Literal const &other, storage::DynNodeStoragePtr node_storage) const {
@@ -1256,7 +1297,7 @@ Literal Literal::as_eq(Literal const &other, storage::DynNodeStoragePtr node_sto
 }
 
 TriBool Literal::ne(Literal const &other) const {
-    return !util::partial_weak_ordering_eq(this->compare(other), std::weak_ordering::equivalent);
+    return !this->eq(other);
 }
 
 Literal Literal::as_ne(Literal const &other, storage::DynNodeStoragePtr node_storage) const {
@@ -1264,7 +1305,7 @@ Literal Literal::as_ne(Literal const &other, storage::DynNodeStoragePtr node_sto
 }
 
 TriBool Literal::lt(Literal const &other) const {
-    return util::partial_weak_ordering_eq(this->compare(other), std::weak_ordering::less);
+    return this->compare_is(other, std::partial_ordering::less);
 }
 
 Literal Literal::as_lt(Literal const &other, storage::DynNodeStoragePtr node_storage) const {
@@ -1272,7 +1313,7 @@ Literal Literal::as_lt(Literal const &other, storage::DynNodeStoragePtr node_sto
 }
 
 TriBool Literal::le(Literal const &other) const {
-    return !util::partial_weak_ordering_eq(this->compare(other), std::weak_ordering::greater);
+    return this->compare_is(other, std::partial_ordering::less, std::partial_ordering::equivalent);
 }
 
 Literal Literal::as_le(Literal const &other, storage::DynNodeStoragePtr node_storage) const {
@@ -1280,7 +1321,7 @@ Literal Literal::as_le(Literal const &other, storage::DynNodeStoragePtr node_sto
 }
 
 TriBool Literal::gt(Literal const &other) const {
-    return util::partial_weak_ordering_eq(this->compare(other), std::weak_ordering::greater);
+    return this->compare_is(other, std::partial_ordering::greater);
 }
 
 Literal Literal::as_gt(Literal const &other, storage::DynNodeStoragePtr node_storage) const {
@@ -1288,7 +1329,7 @@ Literal Literal::as_gt(Literal const &other, storage::DynNodeStoragePtr node_sto
 }
 
 TriBool Literal::ge(Literal const &other) const {
-    return !util::partial_weak_ordering_eq(this->compare(other), std::weak_ordering::less);
+    return this->compare_is(other, std::partial_ordering::greater, std::partial_ordering::equivalent);
 }
 
 Literal Literal::as_ge(Literal const &other, storage::DynNodeStoragePtr node_storage) const {

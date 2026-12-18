@@ -268,8 +268,9 @@ TEST_CASE("Literal - numeric ops") {
         check_null(+unknown);
         check_null(-unknown);
         check_null(!unknown);
-        check_err(unknown.eq(unknown));
-        check_err(unknown.ne(unknown));
+        // "=" and "!=" are RDFterm-equal here, the same term is equal
+        CHECK_EQ(unknown.eq(unknown), TriBool::True);
+        CHECK_EQ(unknown.ne(unknown), TriBool::False);
         check_err(unknown.lt(unknown));
         check_err(unknown.le(unknown));
         check_err(unknown.gt(unknown));
@@ -701,6 +702,9 @@ TEST_SUITE("deferred numeric ops") {
         CHECK_EQ(make_typed_from_value_sandboxed(std::any{1}, IRI::datatype<xsd::Z>()), SubProcessResult::Aborted);
         // a stub-numeric datatype does not share its cpp_type with its impl supertype
         CHECK_EQ(make_typed_from_value_sandboxed(std::any{xsd::Integer::cpp_type{1}}, IRI::datatype<xsd::Int>()), SubProcessResult::Aborted);
+        // a datatype without inlining goes directly to the specialized storage of the node storage
+        CHECK_EQ(make_typed_from_value_sandboxed(std::any{std::string{"AAAA"}}, IRI::datatype<xsd::Base64Binary>()), SubProcessResult::Aborted);
+        CHECK_EQ(make_typed_from_value_sandboxed(std::any{std::string{"ff"}}, IRI::datatype<xsd::HexBinary>()), SubProcessResult::Aborted);
 
         // the string like datatypes are cast in make_typed_from_value itself, which does report the mismatch
         CHECK_THROWS_AS((void) Literal::make_typed_from_value(std::any{1}, IRI::datatype<xsd::String>()), std::bad_any_cast);

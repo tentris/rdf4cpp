@@ -219,16 +219,8 @@ inline std::expected<std::chrono::nanoseconds, DynamicError> timepoint_sub(std::
     }
 }
 
-static inline std::partial_ordering compare_time_points(const rdf4cpp::TimePoint& a, std::optional<rdf4cpp::Timezone> atz,
-                                                        const rdf4cpp::TimePoint& b, std::optional<rdf4cpp::Timezone> btz) noexcept {
-    auto apply_timezone = [](const rdf4cpp::TimePoint& t, rdf4cpp::Timezone tz) noexcept -> std::optional<rdf4cpp::TimePointSys> {
-        try {
-            return rdf4cpp::ZonedTime{tz, t}.get_sys_time();
-        } catch (const std::overflow_error&) {
-            return std::nullopt;
-        }
-    };
-
+static inline std::expected<std::partial_ordering, DynamicError> compare_time_points(const rdf4cpp::TimePoint& a, std::optional<rdf4cpp::Timezone> atz,
+                                                                                     const rdf4cpp::TimePoint& b, std::optional<rdf4cpp::Timezone> btz) noexcept {
     auto const cmp = [](const auto& a, const auto& b) noexcept -> std::partial_ordering {
         if (a == b)
             return std::partial_ordering::equivalent;
@@ -238,11 +230,6 @@ static inline std::partial_ordering compare_time_points(const rdf4cpp::TimePoint
             return std::partial_ordering::greater;
         return std::partial_ordering::unordered;
     };
-    auto const cmp_opt = [cmp](const std::optional<rdf4cpp::TimePointSys>& a, const std::optional<rdf4cpp::TimePointSys>& b) noexcept -> std::partial_ordering {
-        if (!a.has_value() || !b.has_value())
-            return std::partial_ordering::unordered;
-        return cmp(*a, *b);
-    };
 
     if (!atz.has_value()) {
         atz = rdf4cpp::util::time_point_replacement_timezone;
@@ -251,8 +238,11 @@ static inline std::partial_ordering compare_time_points(const rdf4cpp::TimePoint
         btz = rdf4cpp::util::time_point_replacement_timezone;
     }
 
-    auto a_sys = apply_timezone(a, *atz);
-    return cmp_opt(a_sys, apply_timezone(b, *btz));
+    try {
+        return cmp(rdf4cpp::ZonedTime{*atz, a}.get_sys_time(), rdf4cpp::ZonedTime{*btz, b}.get_sys_time());
+    } catch (std::overflow_error const &) {
+        return std::unexpected(DynamicError::OverOrUnderFlow);
+    }
 }
 template<std::unsigned_integral T>
 constexpr T number_of_bits(T x) noexcept {

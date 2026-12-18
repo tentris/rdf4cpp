@@ -97,22 +97,6 @@ inline constexpr TriBool TriBool::True{TriBool::inner_value_type::True};
 inline constexpr TriBool TriBool::False{TriBool::inner_value_type::False};
 inline constexpr TriBool TriBool::Err{TriBool::inner_value_type::Err};
 
-namespace util {
-
-/**
- * @brief Checks whether the value of the partial_ordering (l) is equal to the value of the weak ordering (r)
- * @return TriBool::Err if l is unordered; otherwise return l == r
- */
-constexpr TriBool partial_weak_ordering_eq(std::partial_ordering const l, std::weak_ordering const r) noexcept {
-    if (l == std::partial_ordering::unordered) {
-        return TriBool::Err;
-    }
-
-    return l == r;
-}
-
-} // namespace util
-
 } // namespace rdf4cpp
 
 #endif // RDF4CPP_UTIL_TRIBOOL_HPP

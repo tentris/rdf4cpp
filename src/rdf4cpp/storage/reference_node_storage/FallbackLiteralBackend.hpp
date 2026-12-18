@@ -12,14 +12,12 @@ struct FallbackLiteralBackend {
     using view_type = view::LexicalFormLiteralBackendView;
     using id_type = identifier::LiteralID;
 
-    size_t hash;
     identifier::NodeBackendID datatype_id;
     dice::template_library::static_string lexical_form;
     dice::template_library::static_string language_tag;
     bool needs_escape;
 
-    explicit FallbackLiteralBackend(view_type const &view) noexcept : hash{view.hash()},
-                                                                      datatype_id{view.datatype_id},
+    explicit FallbackLiteralBackend(view_type const &view) noexcept : datatype_id{view.datatype_id},
                                                                       lexical_form{view.lexical_form},
                                                                       language_tag{view.language_tag},
                                                                       needs_escape{view.needs_escape} {

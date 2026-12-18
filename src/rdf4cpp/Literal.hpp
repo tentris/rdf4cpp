@@ -171,9 +171,18 @@ private:
      *          - (non-null, non-null) and equal type => lexical form ordering
      *          - (non-null, non-null) and different type => type ordering
      *
-     * @return the ordering of the values of this and other; if there is a value ordering
+     * @return the ordering of the values of this and other; an error if no comparison operator exists for them
+     *      (a type error) or if the operator failed. An operator can give unordered, e.g. for NaN.
      */
-    std::partial_ordering compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+    std::expected<std::partial_ordering, datatypes::DynamicError> compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+
+    /**
+     * FILTER result of a comparison operator that holds for the accepted orderings
+     *
+     * @return Err for a type error, false for a comparison with NaN, else if compare_impl gives one of accepted
+     */
+    template<std::same_as<std::partial_ordering> ...Ord>
+    TriBool compare_is(Literal const &other, Ord ...accepted) const;
 
     /**
      * @brief compares the values of two non-null literals that are known to share a datatype
@@ -183,10 +192,10 @@ private:
      * @param rhs the right-hand side literal of the comparison
      * @return the ordering of the values of lhs and rhs
      */
-    static std::partial_ordering compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                                 datatypes::registry::DatatypeIDView const &datatype,
-                                                                 Literal const &lhs,
-                                                                 Literal const &rhs);
+    static std::expected<std::partial_ordering, datatypes::DynamicError> compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                                                         datatypes::registry::DatatypeIDView const &datatype,
+                                                                                                         Literal const &lhs,
+                                                                                                         Literal const &rhs);
 
     /**
      * get the DatatypeIDView for the datatype of *this,
@@ -1051,6 +1060,7 @@ public:
      * The literal comparison function for SPARQL filters (FILTER).
      * In contrast to Node, here we can provide a combined "compare" function
      * here because for Literals the definitions of ==/!= and </<=/>/>= are not split in the SPARQL spec.
+     * The exception is a datatype without comparison operator: eq and ne are RDFterm-equal for it, compare is unordered.
      *
      * https://www.w3.org/TR/sparql11-query/#OperatorMapping
      */
@@ -1098,11 +1108,13 @@ public:
 
     /**
      * Equivalent to this->compare(other)
+     * @note can be unordered where operator== is true (RDFterm-equal), see compare
      */
     std::partial_ordering operator<=>(Literal const &other) const;
 
     /**
      * Equivalent to this->eq(other)
+     * @note can be true where operator<=> is unordered (RDFterm-equal), see compare
      */
     bool operator==(Literal const &other) const;
 

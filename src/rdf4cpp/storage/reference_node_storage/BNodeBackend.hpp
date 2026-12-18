@@ -12,11 +12,9 @@ struct BNodeBackend {
     using view_type = view::BNodeBackendView;
     using id_type = identifier::NodeID;
 
-    size_t hash;
     dice::template_library::static_string identifier;
 
-    explicit BNodeBackend(view_type const &view) noexcept : hash{view.hash()},
-                                                            identifier{view.identifier} {
+    explicit BNodeBackend(view_type const &view) noexcept : identifier{view.identifier} {
     }
 
     explicit operator view_type() const noexcept {
