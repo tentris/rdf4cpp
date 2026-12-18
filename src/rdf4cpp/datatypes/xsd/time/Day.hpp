@@ -17,8 +17,8 @@ struct DatatypeMapping<xsd_gDay> {
     using cpp_datatype = std::pair<std::chrono::day, rdf4cpp::OptionalTimezone>;
 };
 template<>
-struct DatatypePromotionMapping<xsd_gDay> {
-    using promoted = xsd::Date;
+struct DatatypeCastSourceMapping<xsd_gDay> {
+    using cast_source = xsd::Date;
 };
 
 
@@ -33,25 +33,23 @@ template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gDay>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gDay>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_gDay>::try_into_inlined(cpp_type const &value) noexcept;
 
 template<>
 capabilities::Inlineable<xsd_gDay>::cpp_type capabilities::Inlineable<xsd_gDay>::from_inlined(storage::identifier::LiteralID inlined) noexcept;
 
 template<>
-template<>
-capabilities::Promotable<xsd_gDay>::promoted_cpp_type<0> capabilities::Promotable<xsd_gDay>::promote<0>(cpp_type const &value) noexcept;
-
-template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gDay>::cpp_type, DynamicError> capabilities::Promotable<xsd_gDay>::demote<0>(promoted_cpp_type<0> const &value) noexcept;
+std::expected<capabilities::CastableFrom<xsd_gDay>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gDay>::cast_from(cast_source_cpp_type const &value) noexcept;
 #endif
 
 extern template struct LiteralDatatypeImpl<xsd_gDay,
                                            capabilities::Comparable,
                                            capabilities::FixedId,
                                            capabilities::Inlineable,
-                                           capabilities::Promotable>;
+                                           capabilities::CastableFrom>;
 
 }  // namespace rdf4cpp::datatypes::registry
 
@@ -61,7 +59,7 @@ struct GDay : registry::LiteralDatatypeImpl<registry::xsd_gDay,
                                             registry::capabilities::Comparable,
                                             registry::capabilities::FixedId,
                                             registry::capabilities::Inlineable,
-                                            registry::capabilities::Promotable> {};
+                                            registry::capabilities::CastableFrom> {};
 
 }  // namespace rdf4cpp::datatypes::xsd
 

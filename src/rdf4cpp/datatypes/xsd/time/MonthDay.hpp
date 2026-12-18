@@ -17,8 +17,8 @@ struct DatatypeMapping<xsd_gMonthDay> {
     using cpp_datatype = std::pair<std::chrono::month_day, rdf4cpp::OptionalTimezone>;
 };
 template<>
-struct DatatypePromotionMapping<xsd_gMonthDay> {
-    using promoted = xsd::Date;
+struct DatatypeCastSourceMapping<xsd_gMonthDay> {
+    using cast_source = xsd::Date;
 };
 
 
@@ -33,25 +33,23 @@ template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gMonthDay>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gMonthDay>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_gMonthDay>::try_into_inlined(cpp_type const &value) noexcept;
 
 template<>
 capabilities::Inlineable<xsd_gMonthDay>::cpp_type capabilities::Inlineable<xsd_gMonthDay>::from_inlined(storage::identifier::LiteralID inlined) noexcept;
 
 template<>
-template<>
-capabilities::Promotable<xsd_gMonthDay>::promoted_cpp_type<0> capabilities::Promotable<xsd_gMonthDay>::promote<0>(cpp_type const &value) noexcept;
-
-template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gMonthDay>::cpp_type, DynamicError> capabilities::Promotable<xsd_gMonthDay>::demote<0>(promoted_cpp_type<0> const &value) noexcept;
+std::expected<capabilities::CastableFrom<xsd_gMonthDay>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gMonthDay>::cast_from(cast_source_cpp_type const &value) noexcept;
 #endif
 
 extern template struct LiteralDatatypeImpl<xsd_gMonthDay,
                                            capabilities::Comparable,
                                            capabilities::FixedId,
                                            capabilities::Inlineable,
-                                           capabilities::Promotable>;
+                                           capabilities::CastableFrom>;
 
 }  // namespace rdf4cpp::datatypes::registry
 
@@ -61,7 +59,7 @@ struct GMonthDay : registry::LiteralDatatypeImpl<registry::xsd_gMonthDay,
                                                  registry::capabilities::Comparable,
                                                  registry::capabilities::FixedId,
                                                  registry::capabilities::Inlineable,
-                                                 registry::capabilities::Promotable> {};
+                                                 registry::capabilities::CastableFrom> {};
 
 }  // namespace rdf4cpp::datatypes::xsd
 

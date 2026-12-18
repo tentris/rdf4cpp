@@ -223,34 +223,21 @@ std::optional<DatatypeRegistry::DatatypeConverter> DatatypeRegistry::get_common_
             auto const lesser_p_rank = lesser.promotion_rank_at_level(lesser_s_off);
             auto const greater_p_rank = greater.promotion_rank_at_level(greater_s_off);
 
-            if (lesser_p_rank == greater_p_rank) {
-                // subtype rank and promotion rank equal
-                // => potential for correct conversion
+            // subtype rank equal
+            // calculate promotion offsets to equalize promotion rank
+            auto [lesser_p_off, greater_p_off] = lesser_p_rank < greater_p_rank
+                                                         ? std::make_pair(0ul, greater_p_rank - lesser_p_rank)
+                                                         : std::make_pair(lesser_p_rank - greater_p_rank, 0ul);
 
-                RuntimeConversionEntry const &lconv = lesser.conversion_at_index(lesser_s_off, 0);
-                RuntimeConversionEntry const &gconv = greater.conversion_at_index(greater_s_off, 0);
+            // subtype rank and promotion rank equal
+            // => potential for correct conversion, two different types can also join at a later promotion
+            for (; lesser_p_off < lesser_p_rank && greater_p_off < greater_p_rank; ++lesser_p_off, ++greater_p_off) {
+                RuntimeConversionEntry const &lconv = lesser.conversion_at_index(lesser_s_off, lesser_p_off);
+                RuntimeConversionEntry const &gconv = greater.conversion_at_index(greater_s_off, greater_p_off);
 
                 if (lconv.target_type_id == gconv.target_type_id) {
                     // correct conversion found
                     return DatatypeConverter::from_individuals(lconv, gconv);
-                }
-            } else {
-                // subtype rank equal
-                // promotion rank not yet equal
-
-                // calculate promotion offsets to equalize promotion rank
-                auto const [lesser_p_off, greater_p_off] = lesser_p_rank < greater_p_rank
-                                                                   ? std::make_pair(0ul, greater_p_rank - lesser_p_rank)
-                                                                   : std::make_pair(lesser_p_rank - greater_p_rank, 0ul);
-
-                if (lesser_p_off < lesser_p_rank && greater_p_off < greater_p_rank) {
-                    RuntimeConversionEntry const &lconv = lesser.conversion_at_index(lesser_s_off, lesser_p_off);
-                    RuntimeConversionEntry const &gconv = greater.conversion_at_index(greater_s_off, greater_p_off);
-
-                    if (lconv.target_type_id == gconv.target_type_id) {
-                        // correct conversion found
-                        return DatatypeConverter::from_individuals(lconv, gconv);
-                    }
                 }
             }
 

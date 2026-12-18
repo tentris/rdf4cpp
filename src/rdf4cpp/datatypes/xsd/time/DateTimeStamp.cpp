@@ -108,6 +108,11 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_
 }
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_dateTimeStamp>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.get_time_zone(), rhs.get_time_zone());
+}
+
+template<>
 template<>
 capabilities::Subtype<xsd_dateTimeStamp>::super_cpp_type<0> capabilities::Subtype<xsd_dateTimeStamp>::into_supertype<0>(cpp_type const &value) noexcept {
     return std::make_pair(value.get_local_time(), value.get_time_zone());
