@@ -819,4 +819,9 @@ TEST_CASE("dateTime comparison with an overflow is an error") {
     CHECK(a.le(b) == TriBool::Err);
     CHECK(a.gt(b) == TriBool::Err);
     CHECK(a.ge(b) == TriBool::Err);
+
+    // the operator failed, so "=" is not RDFterm-equal, also for the same term in another node storage
+    storage::reference_node_storage::SyncReferenceNodeStorage other_ns{};
+    CHECK(a.eq(b) == TriBool::Err);
+    CHECK(a.eq(a.to_node_storage(other_ns)) == TriBool::Err);
 }
