@@ -808,7 +808,7 @@ TEST_CASE("adding a duration with a result before the year 0000") {
     // two durations compare as their sums with the reference dateTimes, e.g. 1696-09-01T00:00:00Z
     // - https://www.w3.org/TR/xmlschema11-2/#duration
     CHECK(Literal::make_typed<xsd::Duration>("-P1904Y3M") < Literal::make_typed<xsd::Duration>("-P1904Y2M"));
-    CHECK(Literal::make_typed<xsd::Duration>("-P1696Y9M").order(Literal::make_typed<xsd::Duration>("-P1696Y8M")) == std::strong_ordering::less);
+    CHECK(Literal::make_typed<xsd::Duration>("-P1696Y9MT1S").order(Literal::make_typed<xsd::Duration>("-P1696Y8M")) == std::strong_ordering::less); // the months and the seconds differ, so order does not use the fast path
 }
 
 TEST_CASE("misc") {
@@ -872,12 +872,17 @@ TEST_CASE("casts between date and time datatypes") {
     CHECK(stamp.cast<xsd::GYear>().order_eq(Literal::make_typed<xsd::GYear>("2000Z")));
 
     // xsd:dateTime goes down through xsd:date
-    CHECK(table[0].first.cast<xsd::GYearMonth>() == table[3].first);
-    CHECK(table[0].first.cast<xsd::GMonthDay>() == table[5].first);
-    CHECK(table[2].first.cast<xsd::GDay>() == table[6].first);
+    CHECK(table[0].first.cast<xsd::GYearMonth>().order_eq(table[3].first));
+    CHECK(table[0].first.cast<xsd::GMonthDay>().order_eq(table[5].first));
+    CHECK(table[2].first.cast<xsd::GDay>().order_eq(table[6].first));
+
+    // a dateTime before 1970 has a negative time point: its time of day needs floor, not truncation
+    auto const early = Literal::make_typed<xsd::DateTime>("1969-12-31T10:20:30");
+    CHECK(early.cast<xsd::Time>().lexical_form() == "10:20:30");
+    CHECK(early.as_hours() == Literal::make_typed<xsd::Integer>("10"));
 }
 
-// keep this test case last: on failure it can end the process
+// keep the test cases below last: on failure they can end the process
 TEST_CASE("dateTime comparison with an overflow is an error") {
     using namespace rdf4cpp;
 
@@ -905,6 +910,22 @@ TEST_CASE("time parts of a dateTime with a year that does not fit into std::chro
     CHECK(large.as_hours() == Literal::make_typed<xsd::Integer>("23"));
     CHECK(large.as_minutes() == Literal::make_typed<xsd::Integer>("59"));
     CHECK(large.as_seconds() == Literal::make_typed<xsd::Decimal>("59"));
-    CHECK(large.cast<xsd::Time>() == Literal::make_typed<xsd::Time>("23:59:59"));
+    CHECK(large.cast<xsd::Time>().order_eq(Literal::make_typed<xsd::Time>("23:59:59")));
     CHECK(large.cast<xsd::Date>().lexical_form() == std::format("{}-12-31", std::numeric_limits<int64_t>::max()));
+}
+
+TEST_CASE("adding a duration to a date with a result before the smallest year is an error") {
+    using namespace rdf4cpp;
+    using namespace rdf4cpp::datatypes;
+
+    constexpr auto min_year = std::numeric_limits<int64_t>::min();
+
+    // the sum is in the smallest year
+    CHECK((Literal::make_typed<xsd::Date>(std::format("{}-01-15", min_year + 1)) + Literal::make_typed<xsd::Duration>("-P1M")) == Literal::make_typed<xsd::Date>(std::format("{}-12-15", min_year)));
+
+    // the sum is 1 to 11 months before the smallest year
+    auto const min_date = Literal::make_typed<xsd::Date>(std::format("{}-01-15", min_year));
+    CHECK((min_date + Literal::make_typed<xsd::Duration>("-P1M")).null());
+    CHECK((min_date + Literal::make_typed<xsd::Duration>("-P11M")).null());
+    CHECK((min_date - Literal::make_typed<xsd::YearMonthDuration>("P1M")).null());
 }

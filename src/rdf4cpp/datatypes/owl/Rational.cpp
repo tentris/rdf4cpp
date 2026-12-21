@@ -62,13 +62,7 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<owl_
 
 template<>
 std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<owl_rational>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
-    if (lhs < rhs) {
-        return std::strong_ordering::less;
-    } else if (rhs < lhs) {
-        return std::strong_ordering::greater;
-    } else {
-        return std::strong_ordering::equal;
-    }
+    return lhs.compare(rhs) <=> 0; // compare of the boost number, not Comparable::compare
 }
 
 template<>

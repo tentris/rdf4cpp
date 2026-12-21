@@ -36,13 +36,7 @@ std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<owl_r
     if (boost::multiprecision::isnan(lhs) || boost::multiprecision::isnan(rhs)) {
         return std::unexpected(DynamicError::Unsupported); // NaN is not a real number, so no operator applies
     }
-    if (lhs < rhs) {
-        return std::strong_ordering::less;
-    } else if (rhs < lhs) {
-        return std::strong_ordering::greater;
-    } else {
-        return std::strong_ordering::equal;
-    }
+    return lhs.compare(rhs) <=> 0; // compare of the boost number, not Comparable::compare
 }
 
 template<>

@@ -797,7 +797,7 @@ TEST_CASE("order of a literal of a datatype registered with DatatypeRegistry::ad
     auto const a = Literal::make_typed("a", IRI{datatype_iri});
     auto const one = Literal::make_typed<datatypes::xsd::Integer>("1");
 
-    // no value order, so the datatype order decides: a fixed id is before an IRI
+    // the datatype of a is its own group, so the group order decides: the group of xsd:integer (xsd:double, a fixed id) is before an IRI
     CHECK(a.order(one) == std::strong_ordering::greater);
     CHECK(one.order(a) == std::strong_ordering::less);
     CHECK(std::set<Node>{a, one}.size() == 2);

@@ -331,17 +331,15 @@ private:
     [[nodiscard]] Literal cast_impl(datatypes::registry::DatatypeIDView target_dtid, storage::DynNodeStoragePtr node_storage) const;
 
     /**
-     * Casts a value to a datatype that has a cast-only source (see datatypes::registry::capabilities::CastableFrom)
+     * Casts the value of this to a datatype that has a cast-only source (see datatypes::registry::capabilities::CastableFrom)
      *
-     * @param value the value to cast
-     * @param value_e the registry entry of the datatype of value
+     * @param value_e the registry entry of the datatype of this
      * @param target_e the registry entry of the target datatype
-     * @return value as target datatype; std::nullopt if the target has no cast-only source
-     *      or if value does not cast to that source
+     * @return the value of this as target datatype; std::nullopt if the target has no cast-only source
+     *      or if this does not cast to that source
      */
-    [[nodiscard]] static std::optional<std::any> cast_via_cast_source(std::any const &value,
-                                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
-                                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) noexcept;
+    [[nodiscard]] std::optional<std::any> cast_via_cast_source(datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
+                                                               datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) const;
 
     explicit Literal(storage::identifier::NodeBackendHandle handle) noexcept;
 
@@ -900,7 +898,7 @@ public:
             return std::any_cast<typename T::cpp_type const &>(target_value->value);
         }
 
-        if (auto const target_value = cast_via_cast_source(this->value(), *this_e, *target_e); target_value.has_value()) {
+        if (auto const target_value = this->cast_via_cast_source(*this_e, *target_e); target_value.has_value()) {
             return std::any_cast<typename T::cpp_type const &>(*target_value);
         }
 

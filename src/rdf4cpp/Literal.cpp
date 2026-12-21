@@ -1012,12 +1012,7 @@ Literal Literal::cast_impl(datatypes::registry::DatatypeIDView target_dtid, stor
         return Literal::make_typed_unchecked(std::move(target_value->value), target_dtid, *target_e, node_storage);
     }
 
-    if (!target_e->cast_source_ops.has_value()) {
-        // no conversion found, do not make this->value() for nothing
-        return Literal{};
-    }
-
-    if (auto target_value = cast_via_cast_source(this->value(), *this_e, *target_e); target_value.has_value()) {
+    if (auto target_value = this->cast_via_cast_source(*this_e, *target_e); target_value.has_value()) {
         return Literal::make_typed_unchecked(std::move(*target_value), target_dtid, *target_e, node_storage);
     }
 
@@ -1025,9 +1020,8 @@ Literal Literal::cast_impl(datatypes::registry::DatatypeIDView target_dtid, stor
     return Literal{};
 }
 
-std::optional<std::any> Literal::cast_via_cast_source(std::any const &value,
-                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
-                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) noexcept {
+std::optional<std::any> Literal::cast_via_cast_source(datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
+                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) const {
     using namespace datatypes::registry;
 
     if (!target_e.cast_source_ops.has_value()) {
@@ -1053,7 +1047,7 @@ std::optional<std::any> Literal::cast_via_cast_source(std::any const &value,
         return std::nullopt;
     }
 
-    auto const source_value = to_source->inverted_convert_rhs(to_source->convert_lhs(value));
+    auto const source_value = to_source->inverted_convert_rhs(to_source->convert_lhs(this->value())); // only here, the value is costly
     if (!source_value.has_value()) {
         return std::nullopt;
     }
