@@ -56,8 +56,8 @@ struct EquivalentPair {
 /**
  * Every same-datatype, distinct-term, value-equivalent pair rdf4cpp can construct.
  * Signed zeros for the floating point types, and timezone variants for every
- * timezone-carrying temporal type. The expected order is the ordering of the
- * canonical lexical forms, the order functions of the datatypes give the same order.
+ * timezone-carrying temporal type. The order function of the datatype gives the expected
+ * order. For these pairs, the canonical lexical forms have the same order.
  */
 constexpr EquivalentPair equivalent_pairs[] = {
         // floating point signed zeros: canonical forms are "-0E0" and "0.0E0", and '-' < '0'
@@ -171,7 +171,7 @@ std::vector<Node> make_unique_nodes_from_dt_groups() {
 TEST_SUITE("literal ordering") {
 
     TEST_CASE("value-equivalent distinct terms are separated by Literal::order") {
-        // Literal::order uses the alternative (lexical form) ordering when the order function of the datatype gives `equal`
+        // the order function of the datatype gives `equal` only for the same value, so it separates these terms
         for (auto const &pair : equivalent_pairs) {
             CAPTURE(std::string_view{pair.datatype});
             CAPTURE(std::string_view{pair.smaller});
@@ -443,13 +443,13 @@ TEST_SUITE("literal ordering") {
         for (auto const &lhs : DatatypeRegistry::registered_datatypes()) {
             for (auto const &rhs : DatatypeRegistry::registered_datatypes()) {
                 // an empty IRI is a placeholder for a fixed id that is not registered
-                if (lhs.datatype_iri.empty() || rhs.datatype_iri.empty() || lhs.order_group() != rhs.order_group()) {
+                if (lhs.datatype_iri.empty() || rhs.datatype_iri.empty()) {
                     continue;
                 }
 
                 CAPTURE(lhs.datatype_iri);
                 CAPTURE(rhs.datatype_iri);
-                CHECK(DatatypeRegistry::get_common_type_conversion(lhs.conversion_table, rhs.conversion_table).has_value());
+                CHECK((lhs.order_group() == rhs.order_group()) == DatatypeRegistry::get_common_type_conversion(lhs.conversion_table, rhs.conversion_table).has_value());
             }
         }
 

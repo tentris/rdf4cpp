@@ -185,7 +185,7 @@ struct DatatypeRegistry {
          * all datatypes of a group have a common type with each other.
          */
         [[nodiscard]] DatatypeIDView order_group() const noexcept {
-            RDF4CPP_ASSERT(conversion_table.subtype_rank() > 0);
+            RDF4CPP_ASSERT(!conversion_table.is_empty());
             auto const s_off = conversion_table.subtype_rank() - 1;
             return conversion_table.conversion_at_index(s_off, conversion_table.promotion_rank_at_level(s_off) - 1).target_type_id;
         }
@@ -370,15 +370,6 @@ public:
      * @return if available a the conversion function
      */
     [[nodiscard]] static ebv_fptr_t get_ebv(DatatypeIDView datatype_id) noexcept;
-
-    /**
-     * Try to get the comparison function for a datatype.
-     * Returns nullptr if the datatype is not comparable, or does not exist.
-     *
-     * @param datatype_id datatype id for the corresponding datatype
-     * @return if available the comparison function
-     */
-    [[nodiscard]] static compare_fptr_t get_compare(DatatypeIDView datatype_id) noexcept;
 
     /**
      * Try to get the inlining ops structure for a given datatype.
@@ -613,6 +604,13 @@ template<datatypes::LiteralDatatype LiteralDatatype_t>
 inline void DatatypeRegistry::add() noexcept {
     using conversion_table_t = decltype(make_conversion_table_for<LiteralDatatype_t>());
 
+    if constexpr (datatypes::PromotableLiteralDatatype<LiteralDatatype_t>) {
+        // else two datatypes with a common type can be in different groups, so their values have no order
+        using promoted_table_t = decltype(make_conversion_table_for<typename LiteralDatatype_t::template promoted<0>>());
+        static_assert(std::same_as<typename util::last_t<util::last_t<conversion_table_t>>::target_type, typename util::last_t<util::last_t<promoted_table_t>>::target_type>,
+                      "a datatype and the datatype it is promotable to must have the same order group, see DatatypeEntry::order_group");
+    }
+
     auto const num_ops = []() -> std::optional<NumericOps> {
         if constexpr (datatypes::NumericImpl<LiteralDatatype_t>) {
             return NumericOps{make_numeric_ops_impl<LiteralDatatype_t>(),
@@ -692,6 +690,9 @@ inline void DatatypeRegistry::add() noexcept {
 
             return {compare, order};
         } else {
+            static_assert(!requires(typename LiteralDatatype_t::cpp_type const &value) { LiteralDatatype_t::compare(value, value); }
+                                  && !requires(typename LiteralDatatype_t::cpp_type const &value) { LiteralDatatype_t::order(value, value); },
+                          "a datatype must define both 'compare' and 'order', or none of them");
             return {nullptr, nullptr};
         }
     }();

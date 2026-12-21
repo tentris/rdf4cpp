@@ -69,7 +69,7 @@ using [Literal::value](../../Literal.hpp). The functions and mappings that need 
 
 - [capabilites::Numeric](./LiteralDatatypeImpl.hpp) / [NumericLiteralDatatype](../LiteralDatatype.hpp): allows [Literals](../../Literal.hpp) to be used as numbers. For example, the datatypes that implement (?) this capability enable [Literals](../../Literal.hpp) containing values of these datatypes to be added using the addition operator (`operator+`).
 - [capabilities::Logical](./LiteralDatatypeImpl.hpp) / [LogicalLiteralDatatype](../LiteralDatatype.hpp): associates (?) [Literals](../../Literal.hpp) with an effective boolean value (`Literal::ebv`) and allows their values to participate in boolean operations (e.g., `operator&&`).
-- [capabilities::Comparable](./LiteralDatatypeImpl.hpp) / [ComparableLiteralDatatype](../LiteralDatatype.hpp): enables [Literals](../../Literal.hpp) to paricipate in comparions operatorions (`operator<=>`). For the comparisons, the semantics of the underlying value are used.
+- [capabilities::Comparable](./LiteralDatatypeImpl.hpp) / [ComparableLiteralDatatype](../LiteralDatatype.hpp): enables [Literals](../../Literal.hpp) to paricipate in comparions operatorions (`operator<=>`). For the comparisons, the semantics of the underlying value are used. A comparable datatype has two functions: `compare` for the comparison operators and `order` for the total order of `ORDER BY`. `order` has a default only if `operator<=>` of the C++ type gives `std::strong_ordering`, all other datatypes must define it.
 
 #### Logical capability example
 ```c++
@@ -157,6 +157,18 @@ xsd:nonPositiveInteger    xsd:long    xsd:nonNegativeInteger
 To construct these hierarchies at compiletime, two specializations can be provided.
 Only provide the specialization for the needed relationship, i.e.
 `xsd:int` would not define a promotion mapping, as it is not directly promotable.
+
+Two datatypes of one hierarchy convert implicitly to a common type, so their values compare with each other
+and are on one line in the order of `ORDER BY`. The datatype at the end of a hierarchy (most super, then most promoted)
+is the group of all its datatypes. The values of two datatypes in different groups do not compare.
+For this, a datatype and the datatype it is promotable to must have the same group, the registration checks this at compile time.
+
+#### Cast-only relationships
+Some datatypes can be cast to another datatype but must not compare with it.
+For example, `xsd:date` can be cast to `xsd:gYear`, but a comparison of a date with a year has no meaning.
+For this case the target datatype implements the capability [capabilities::CastableFrom](./LiteralDatatypeImpl.hpp)
+and names its source datatype in a specialization of `DatatypeCastSourceMapping`.
+The two datatypes are then not in one hierarchy: the cast from the source to the target works, and nothing else connects them.
 
 #### Impl numericity vs Stub numericity
 Earlier, the capability [capabilities::Numeric](./LiteralDatatypeImpl.hpp) was mentioned.

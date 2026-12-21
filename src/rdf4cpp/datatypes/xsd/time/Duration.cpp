@@ -223,6 +223,10 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_
 
 template<>
 std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_duration>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    if (lhs.first == rhs.first || lhs.second == rhs.second) {
+        return lhs <=> rhs; // fast path: only one part differs, so it decides for each dateTime
+    }
+
     // the first dateTime that separates lhs and rhs decides, this agrees with compare where compare gives an order
     for (auto const &tp : to_compare) {
         auto const res = compare_at(tp, lhs, rhs);

@@ -1106,12 +1106,14 @@ public:
      * For FILTER semantics use compare.
      *
      * @return similar to `compare` but:
-     *      - all values of an incomparable type are considered equivalent
+     *      - the value ordering is total (see Comparable::order), e.g. NaN is greater than INF
      *      - a null literal is the smallest possible value of all types
+     *      - the group ordering (see DatatypeEntry::order_group) replaces the value ordering for types in different groups
      *      - the type ordering replaces the value ordering in the following cases
      *          - the values are equal
      *          - at least one of the value's types is not comparable
-     *          - there is no viable conversion to a common type to check for equality
+     *          - the order function failed
+     *      - the lexical form ordering replaces the type ordering for two values of one type without a value ordering
      */
     [[nodiscard]] std::strong_ordering order(Literal const &other) const;
 

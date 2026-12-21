@@ -86,7 +86,8 @@ static xsd::DateTime::cpp_type to_date_time(capabilities::Default<xsd_time>::cpp
 
 template<>
 std::expected<capabilities::CastableFrom<xsd_time>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_time>::cast_from(cast_source_cpp_type const &value) noexcept {
-    return std::make_pair(std::chrono::duration_cast<std::chrono::nanoseconds>(value.first - std::chrono::floor<std::chrono::days>(value.first)), value.second);
+    // not floor<std::chrono::days>, its day count overflows for large years
+    return std::make_pair(std::chrono::duration_cast<std::chrono::nanoseconds>(value.first - std::chrono::floor<std::chrono::duration<DurationNano::rep, std::chrono::days::period>>(value.first)), value.second);
 }
 
 template<>

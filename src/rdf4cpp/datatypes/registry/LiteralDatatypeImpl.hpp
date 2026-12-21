@@ -436,33 +436,22 @@ struct Comparable {
      * @return the ordering of lhs and rhs, it must agree with compare where compare gives less or greater.
      *      equal means that lhs and rhs are the same value, so the same literal
      * @note define this for a datatype whose compare gives unordered, or equivalent for two different values (e.g. 0.0 and -0.0)
-     * @note the default is <=> of cpp_type if that is a total order, else the result of compare.
+     * @note the default is <=> of cpp_type, it exists only if that is a total order (std::strong_ordering).
      *      A datatype with its own compare must define this if <=> of its cpp_type is not the order of that compare
+     * @note an error breaks the total order: Literal::order then orders these two literals by datatype and lexical form,
+     *      which can give a cycle with the value order of other literals
      */
     static std::expected<std::strong_ordering, DynamicError> order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
-        if constexpr (requires { { lhs <=> rhs } -> std::same_as<std::strong_ordering>; }) {
-            // order must agree with compare where compare gives less or greater
-            RDF4CPP_DEBUG_ASSERT([&] {
-                auto const res = compare(lhs, rhs);
-                return !res.has_value() || (*res != std::partial_ordering::less && *res != std::partial_ordering::greater) || *res == (lhs <=> rhs);
-            }());
+        static_assert(requires { { lhs <=> rhs } -> std::same_as<std::strong_ordering>; },
+                      "'order' is not implemented for this type! The default needs a cpp_type whose <=> gives std::strong_ordering");
 
-            return lhs <=> rhs;
-        } else {
+        // order must agree with compare where compare gives less or greater
+        RDF4CPP_DEBUG_ASSERT([&] {
             auto const res = compare(lhs, rhs);
-            if (!res.has_value()) {
-                return std::unexpected{res.error()};
-            }
+            return !res.has_value() || (*res != std::partial_ordering::less && *res != std::partial_ordering::greater) || *res == (lhs <=> rhs);
+        }());
 
-            RDF4CPP_ASSERT(*res != std::partial_ordering::unordered);
-            if (*res == std::partial_ordering::less) {
-                return std::strong_ordering::less;
-            }
-            if (*res == std::partial_ordering::greater) {
-                return std::strong_ordering::greater;
-            }
-            return std::strong_ordering::equal;
-        }
+        return lhs <=> rhs;
     }
 };
 

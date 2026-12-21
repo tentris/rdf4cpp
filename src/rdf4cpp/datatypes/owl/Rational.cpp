@@ -57,12 +57,17 @@ bool capabilities::Logical<owl_rational>::effective_boolean_value(cpp_type const
 
 template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<owl_rational>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return order(lhs, rhs);
+}
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<owl_rational>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     if (lhs < rhs) {
-        return std::partial_ordering::less;
+        return std::strong_ordering::less;
     } else if (rhs < lhs) {
-        return std::partial_ordering::greater;
+        return std::strong_ordering::greater;
     } else {
-        return std::partial_ordering::equivalent;
+        return std::strong_ordering::equal;
     }
 }
 

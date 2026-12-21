@@ -143,14 +143,6 @@ DatatypeRegistry::ebv_fptr_t DatatypeRegistry::get_ebv(DatatypeIDView const data
     return res.has_value() ? *res : nullptr;
 }
 
-DatatypeRegistry::compare_fptr_t DatatypeRegistry::get_compare(DatatypeIDView const datatype_id) noexcept {
-    auto const res = find_map_entry(datatype_id, [](auto const &entry) noexcept {
-        return entry.compare_fptr;
-    });
-
-    return res.has_value() ? *res : nullptr;
-}
-
 DatatypeRegistry::InliningOps const *DatatypeRegistry::get_inlining_ops(DatatypeIDView const datatype_id) noexcept {
     auto const res = find_map_entry(datatype_id, [](auto const &entry) noexcept {
         return &entry.inlining_ops;

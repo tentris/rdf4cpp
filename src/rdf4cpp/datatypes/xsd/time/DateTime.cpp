@@ -96,6 +96,9 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_
 
 template<>
 std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_dateTime>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    // fails if the timezone moves a time point near TimePoint::max() or min() out of range,
+    // this breaks the total order (see Comparable::order), but such a value also has no lexical form
+    // so this is not a concern
     return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
 }
 

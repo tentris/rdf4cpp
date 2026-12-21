@@ -77,7 +77,7 @@ capabilities::Promotable<xsd_date>::promoted_cpp_type<0> capabilities::Promotabl
 template<>
 template<>
 std::expected<capabilities::Promotable<xsd_date>::cpp_type, DynamicError> capabilities::Promotable<xsd_date>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
-    // not floor<std::chrono::days>, its 32 bit day count overflows for large years
+    // not floor<std::chrono::days>, its day count overflows for large years
     return std::make_pair(rdf4cpp::util::deconstruct_timepoint(value.first).first, value.second);
 }
 

@@ -294,12 +294,13 @@ constexpr static util::ConstexprString A{"A"};
 constexpr static util::ConstexprString B{"B"};
 constexpr static util::ConstexprString B2{"B2"};
 constexpr static util::ConstexprString C{"C"};
+constexpr static util::ConstexprString E{"E"};
 
 } // namespace rdf4cpp::datatypes::registry
 
 namespace rdf4cpp::datatypes::xsd {
 /**
- *       A   -->   Z
+ *       A   -->   Z   <--   E
  *     |  |        |
  *     B  B2 -->   Y
  *     |
@@ -321,6 +322,7 @@ using C = registry::LiteralDatatypeImpl<registry::C, registry::capabilities::Num
 
 using Z = registry::LiteralDatatypeImpl<registry::Z, registry::capabilities::Numeric, registry::capabilities::Comparable>;
 using Y = registry::LiteralDatatypeImpl<registry::Y, registry::capabilities::Numeric, registry::capabilities::Comparable, registry::capabilities::Subtype>;
+using E = registry::LiteralDatatypeImpl<registry::E, registry::capabilities::Numeric, registry::capabilities::Comparable, registry::capabilities::Promotable>;
 }  // namespace rdf4cpp::datatypes::xsd
 
 namespace rdf4cpp::datatypes::registry {
@@ -343,12 +345,22 @@ inline capabilities::Default<Z>::cpp_type capabilities::Default<Z>::from_string(
     }
 }
 
+template<>
+inline std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<Z>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return util::xsd_float_order(lhs, rhs);
+}
+
 
 // Y
 template<>
 struct DatatypeMapping<Y> {
     using cpp_datatype = float;
 };
+
+template<>
+inline std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<Y>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return util::xsd_float_order(lhs, rhs);
+}
 
 template<>
 struct DatatypeSupertypeMapping<Y> {
@@ -468,9 +480,27 @@ inline capabilities::Default<C>::cpp_type capabilities::Default<C>::from_string(
     }
 }
 
+
+// E
+template<>
+struct DatatypeMapping<E> {
+    using cpp_datatype = int64_t;
+};
+
+template<>
+struct DatatypePromotionMapping<E> {
+    using promoted = xsd::Z;
+};
+
+template<>
+inline capabilities::Default<E>::cpp_type capabilities::Default<E>::from_string(std::string_view s) {
+    return capabilities::Default<A>::from_string(s);
+}
+
 }  // namespace rdf4cpp::datatypes::registry
 
 namespace rdf4cpp::datatypes::xsd {
+inline E const e_instance;
 inline A const a_instance;
 inline B const b_instance;
 inline B2 const b2_instance;
@@ -494,6 +524,7 @@ TEST_CASE("complex hierarchy") {
     GENERATE_HIERARCHY_TEST(A, C, A);
     GENERATE_HIERARCHY_TEST(A, Z, Z);
     GENERATE_HIERARCHY_TEST(A, Y, Z);
+    GENERATE_HIERARCHY_TEST(A, E, Z); // A and E join at a later promotion
     GENERATE_HIERARCHY_TEST(B, B2, A);
     GENERATE_HIERARCHY_TEST(B, C, B);
     GENERATE_HIERARCHY_TEST(B, Z, Z);

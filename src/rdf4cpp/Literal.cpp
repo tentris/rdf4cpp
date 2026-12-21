@@ -1012,6 +1012,11 @@ Literal Literal::cast_impl(datatypes::registry::DatatypeIDView target_dtid, stor
         return Literal::make_typed_unchecked(std::move(target_value->value), target_dtid, *target_e, node_storage);
     }
 
+    if (!target_e->cast_source_ops.has_value()) {
+        // no conversion found, do not make this->value() for nothing
+        return Literal{};
+    }
+
     if (auto target_value = cast_via_cast_source(this->value(), *this_e, *target_e); target_value.has_value()) {
         return Literal::make_typed_unchecked(std::move(*target_value), target_dtid, *target_e, node_storage);
     }
@@ -1299,7 +1304,8 @@ std::strong_ordering Literal::order(Literal const &other) const {
         // The values of different datatypes have an order only inside one group (see DatatypeEntry::order_group).
         // Without the groups three datatypes can form a cycle, e.g. if only two of them have a common type
         auto const group_of = [](DatatypeRegistry::DatatypeEntry const *const entry, datatypes::registry::DatatypeIDView const datatype) noexcept {
-            return entry != nullptr ? entry->order_group() : datatype;
+            // a manual entry (DatatypeRegistry::add) can have no conversion table, it is its own group
+            return entry != nullptr && !entry->conversion_table.is_empty() ? entry->order_group() : datatype;
         };
 
         if (auto const group_cmp_res = group_of(this_entry, this_datatype) <=> group_of(other_entry, other_datatype); group_cmp_res != std::strong_ordering::equal) {
@@ -2506,16 +2512,48 @@ Literal Literal::now(storage::DynNodeStoragePtr node_storage) {
     return make_typed_from_value<datatypes::xsd::DateTime>(std::make_pair(t, opt), node_storage);
 }
 
+/**
+ * @return the date of an xsd:dateTime, xsd:dateTimeStamp or xsd:date literal, std::nullopt for other literals
+ */
+static std::optional<YearMonthDay> date_part(Literal const &lit) {
+    using namespace datatypes::xsd;
+
+    if (lit.datatype_eq<Date>()) {
+        return lit.value<Date>().first;
+    }
+    if (!lit.datatype_eq<DateTime>() && !lit.datatype_eq<DateTimeStamp>()) {
+        return std::nullopt;
+    }
+    return lit.cast_to_value<DateTime>().transform([](auto const &date_time) {
+        return util::deconstruct_timepoint(date_time.first).first;
+    });
+}
+
+/**
+ * @return the time of day of an xsd:dateTime, xsd:dateTimeStamp or xsd:time literal, std::nullopt for other literals
+ */
+static std::optional<std::chrono::hh_mm_ss<std::chrono::nanoseconds>> time_part(Literal const &lit) {
+    using namespace datatypes::xsd;
+
+    if (lit.datatype_eq<Time>()) {
+        return std::chrono::hh_mm_ss{lit.value<Time>().first % std::chrono::days{1}}; // 24:00:00 has hour 0
+    }
+    if (!lit.datatype_eq<DateTime>() && !lit.datatype_eq<DateTimeStamp>()) {
+        return std::nullopt;
+    }
+    return lit.cast_to_value<DateTime>().transform([](auto const &date_time) {
+        return std::chrono::hh_mm_ss{Time::cast_from(date_time)->first}; // this cast has no error
+    });
+}
+
 std::optional<Year> Literal::year() const {
-    if (datatype_eq<datatypes::xsd::GYearMonth>())
+    if (datatype_eq<datatypes::xsd::GYear>()) {
+        return this->value<datatypes::xsd::GYear>().first;
+    }
+    if (datatype_eq<datatypes::xsd::GYearMonth>()) {
         return this->value<datatypes::xsd::GYearMonth>().first.year();
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Date>()
-            && !datatype_eq<datatypes::xsd::GYear>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::GYear>();
-    if (!casted.has_value())
-        return std::nullopt;
-    return casted->first;
+    }
+    return date_part(*this).transform([](auto const &date) { return date.year(); });
 }
 
 Literal Literal::as_year(storage::DynNodeStoragePtr node_storage) const {
@@ -2526,17 +2564,16 @@ Literal Literal::as_year(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::month> Literal::month() const {
-    if (datatype_eq<datatypes::xsd::GYearMonth>())
+    if (datatype_eq<datatypes::xsd::GMonth>()) {
+        return this->value<datatypes::xsd::GMonth>().first;
+    }
+    if (datatype_eq<datatypes::xsd::GYearMonth>()) {
         return this->value<datatypes::xsd::GYearMonth>().first.month();
-    if (datatype_eq<datatypes::xsd::GMonthDay>())
+    }
+    if (datatype_eq<datatypes::xsd::GMonthDay>()) {
         return this->value<datatypes::xsd::GMonthDay>().first.month();
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Date>()
-        && !datatype_eq<datatypes::xsd::GMonth>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::GMonth>();
-    if (!casted.has_value())
-        return std::nullopt;
-    return casted->first;
+    }
+    return date_part(*this).transform([](auto const &date) { return date.month(); });
 }
 
 Literal Literal::as_month(storage::DynNodeStoragePtr node_storage) const {
@@ -2547,15 +2584,13 @@ Literal Literal::as_month(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::day> Literal::day() const {
-    if (datatype_eq<datatypes::xsd::GMonthDay>())
+    if (datatype_eq<datatypes::xsd::GDay>()) {
+        return this->value<datatypes::xsd::GDay>().first;
+    }
+    if (datatype_eq<datatypes::xsd::GMonthDay>()) {
         return this->value<datatypes::xsd::GMonthDay>().first.day();
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Date>()
-        && !datatype_eq<datatypes::xsd::GDay>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::GDay>();
-    if (!casted.has_value())
-        return std::nullopt;
-    return casted->first;
+    }
+    return date_part(*this).transform([](auto const &date) { return date.day(); });
 }
 
 Literal Literal::as_day(storage::DynNodeStoragePtr node_storage) const {
@@ -2566,12 +2601,7 @@ Literal Literal::as_day(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::hours> Literal::hours() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Time>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::Time>();
-    if (!casted.has_value())
-        return std::nullopt;
-    return std::chrono::hh_mm_ss{casted->first}.hours();
+    return time_part(*this).transform([](auto const &time) { return time.hours(); });
 }
 
 Literal Literal::as_hours(storage::DynNodeStoragePtr node_storage) const {
@@ -2582,12 +2612,7 @@ Literal Literal::as_hours(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::minutes> Literal::minutes() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Time>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::Time>();
-    if (!casted.has_value())
-        return std::nullopt;
-    return std::chrono::hh_mm_ss{casted->first}.minutes();
+    return time_part(*this).transform([](auto const &time) { return time.minutes(); });
 }
 
 Literal Literal::as_minutes(storage::DynNodeStoragePtr node_storage) const {
@@ -2598,13 +2623,7 @@ Literal Literal::as_minutes(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::nanoseconds> Literal::seconds() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Time>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::Time>();
-    if (!casted.has_value())
-        return std::nullopt;
-    std::chrono::hh_mm_ss const time{casted->first};
-    return time.seconds() + time.subseconds();
+    return time_part(*this).transform([](auto const &time) { return time.seconds() + time.subseconds(); });
 }
 
 Literal Literal::as_seconds(storage::DynNodeStoragePtr node_storage) const {
