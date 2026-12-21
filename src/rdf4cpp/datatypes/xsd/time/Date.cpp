@@ -81,7 +81,7 @@ std::expected<capabilities::Promotable<xsd_date>::cpp_type, DynamicError> capabi
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_date>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_date>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return rdf4cpp::datatypes::registry::util::compare_time_points(date_to_tp(lhs.first), lhs.second, date_to_tp(rhs.first), rhs.second);
 }
 

@@ -245,13 +245,34 @@ public:
     }
 
     /**
+     * Compute the hash of the given view with the hasher of this map
+     *
+     * @param view view of a value
+     * @return the hash that lookup_id and insert_assume_not_present_hashed take
+     */
+    [[nodiscard]] size_t hash(view_type const &view) const noexcept {
+        return backward_.hash_function().hash(view);
+    }
+
+    /**
      * Look up the id corresponding the given (view to a) value
      *
      * @param view view of value of which to find the id
      * @return id of the value if it was found, otherwise id_type{} if no id was found
      */
     [[nodiscard]] id_type lookup_id(view_type const &view) const noexcept {
-        auto it = backward_.find(view);
+        return lookup_id(view, hash(view));
+    }
+
+    /**
+     * Look up the id corresponding the given (view to a) value
+     *
+     * @param view view of value of which to find the id
+     * @param view_hash the hash of view, the result of hash(view)
+     * @return id of the value if it was found, otherwise id_type{} if no id was found
+     */
+    [[nodiscard]] id_type lookup_id(view_type const &view, size_t const view_hash) const noexcept {
+        auto it = backward_.find(view, view_hash);
         if (it == backward_.end()) {
             return id_type{};
         }
@@ -301,6 +322,22 @@ public:
      */
     template<typename ...Args>
     [[nodiscard]] id_type insert_assume_not_present(view_type const &view, Args &&...additional_args) {
+        return insert_assume_not_present_hashed(view, hash(view), std::forward<Args>(additional_args)...);
+    }
+
+    /**
+     * Insert a value at the first free id
+     *
+     * @precondition the value is not yet present in this map
+     * @precondition view_hash is the result of hash(view)
+     *
+     * @param view view of the value to construct
+     * @param view_hash the hash of view
+     * @param additional_args additional args to construct a value from the view
+     * @return id of newly constructed value
+     */
+    template<typename ...Args>
+    [[nodiscard]] id_type insert_assume_not_present_hashed(view_type const &view, size_t const view_hash, Args &&...additional_args) {
         auto const assigned_ix = freelist_.occupy_next_available();
         if (assigned_ix >= forward_.size()) {
             RDF4CPP_ASSERT(assigned_ix == forward_.size());
@@ -310,8 +347,7 @@ public:
         forward_[assigned_ix] = std::make_obj_using_allocator<backend_type>(alloc_, view, std::forward<Args>(additional_args)...);
 
         auto const assigned_id = to_id(assigned_ix);
-        auto const h = backward_.hash_function().hash(view);
-        backward_.emplace(h, assigned_id);
+        backward_.emplace(view_hash, assigned_id);
 
         return assigned_id;
     }
@@ -357,7 +393,7 @@ public:
         auto it = std::find_if(beg, end, [id](backward_key_type const &k) noexcept {
             return k.id == id;
         });
-        RDF4CPP_ASSERT(it != backward_.end());
+        RDF4CPP_ASSERT(it != end);
 
         backward_.erase(it);
         value.reset();

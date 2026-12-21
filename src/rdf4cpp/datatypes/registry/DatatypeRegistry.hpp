@@ -58,12 +58,12 @@ struct DatatypeRegistry {
     using binop_fptr_t = OpResult (*)(std::any const &, std::any const &) noexcept;
     using predicate_fptr_t = bool (*)(std::any const &) noexcept;
 
-    using compare_fptr_t = std::partial_ordering (*)(std::any const &, std::any const &) noexcept;
+    using compare_fptr_t = std::expected<std::partial_ordering, DynamicError> (*)(std::any const &, std::any const &) noexcept;
 
     /**
      * Compares two inlined values of the same datatype directly from their payloads.
      */
-    using compare_inlined_fptr_t = std::partial_ordering (*)(storage::identifier::LiteralID, storage::identifier::LiteralID) noexcept;
+    using compare_inlined_fptr_t = std::expected<std::partial_ordering, DynamicError> (*)(storage::identifier::LiteralID, storage::identifier::LiteralID) noexcept;
 
     using from_multiplicity_fptr_t = std::expected<util::AnyValue, DynamicError> (*)(uint64_t multiplicity) noexcept;
 
@@ -630,7 +630,7 @@ inline void DatatypeRegistry::add() noexcept {
 
     auto const compare_fptr = []() -> compare_fptr_t {
         if constexpr (datatypes::ComparableLiteralDatatype<LiteralDatatype_t>) {
-            return [](std::any const &lhs, std::any const &rhs) noexcept -> std::partial_ordering {
+            return [](std::any const &lhs, std::any const &rhs) noexcept -> std::expected<std::partial_ordering, DynamicError> {
                 // cast to a reference: std::any_cast<T> returns by value, so binding its result to
                 // `auto const &` would only extend the lifetime of a copy of the stored value
                 auto const &lhs_val = std::any_cast<typename LiteralDatatype_t::cpp_type const &>(lhs);
@@ -815,18 +815,18 @@ DatatypeRegistry::NumericOpsImpl DatatypeRegistry::make_numeric_ops_impl() noexc
             // compare(abs(a), abs(b))
             .magnitude_compare_fptr = []() -> compare_fptr_t {
                 if constexpr (ComparableLiteralDatatype<LiteralDatatype_t>) {
-                    return [](std::any const &lhs, std::any const &rhs) noexcept -> std::partial_ordering {
+                    return [](std::any const &lhs, std::any const &rhs) noexcept -> std::expected<std::partial_ordering, DynamicError> {
                         auto const &lhs_val = std::any_cast<typename LiteralDatatype_t::cpp_type const &>(lhs);
                         auto const &rhs_val = std::any_cast<typename LiteralDatatype_t::cpp_type const &>(rhs);
 
                         auto const lhs_abs = LiteralDatatype_t::abs(lhs_val);
                         if (!lhs_abs.has_value()) {
-                            return std::partial_ordering::unordered;
+                            return std::unexpected{lhs_abs.error()};
                         }
 
                         auto const rhs_abs = LiteralDatatype_t::abs(rhs_val);
                         if (!rhs_abs.has_value()) {
-                            return std::partial_ordering::unordered;
+                            return std::unexpected{rhs_abs.error()};
                         }
 
                         return LiteralDatatype_t::compare(*lhs_abs, *rhs_abs);
@@ -942,7 +942,7 @@ DatatypeRegistry::InliningOps DatatypeRegistry::make_inlining_ops() noexcept {
         .compare_inlined_fptr = []() -> compare_inlined_fptr_t {
             if constexpr (datatypes::ComparableLiteralDatatype<LiteralDatatype_t>) {
                 return [](storage::identifier::LiteralID lhs,
-                          storage::identifier::LiteralID rhs) noexcept -> std::partial_ordering {
+                          storage::identifier::LiteralID rhs) noexcept -> std::expected<std::partial_ordering, DynamicError> {
                     return LiteralDatatype_t::compare(LiteralDatatype_t::from_inlined(lhs),
                                                       LiteralDatatype_t::from_inlined(rhs));
                 };
