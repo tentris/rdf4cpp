@@ -183,12 +183,11 @@ inline TimePoint add_duration_to_date_time(TimePoint const &tp, std::pair<std::c
     checked_m += boost::multiprecision::checked_int128_t{static_cast<int64_t>(ymd.year())} * 12;
     checked_m += d.first.count();
 
-    auto const checked_y = (checked_m -1 ) / 12;
-
-    checked_m = abs(checked_m - 1);
+    checked_m -= 1; // months since 0000-01
+    auto const checked_y = (checked_m >= 0 ? checked_m : checked_m - 11) / 12; // floor division, also before 0000-01
 
     auto const y = Year{static_cast<int64_t>(checked_y)};
-    auto const m = std::chrono::month{static_cast<unsigned>(static_cast<int64_t>(checked_m % 12 + 1))};
+    auto const m = std::chrono::month{static_cast<unsigned>(static_cast<int64_t>(checked_m - checked_y * 12 + 1))};
 
     ymd = YearMonthDay{y, m, ymd.day()};
     if (!ymd.ok()) {
@@ -243,6 +242,27 @@ static inline std::expected<std::partial_ordering, DynamicError> compare_time_po
     } catch (std::overflow_error const &) {
         return std::unexpected(DynamicError::OverOrUnderFlow);
     }
+}
+
+/**
+ * Total order of two time values: the instants first, then the timezones (no timezone first, then by offset).
+ * Two equal instants with different timezones are different literals.
+ *
+ * @param instant_cmp the result of compare for the two values
+ */
+static inline std::expected<std::strong_ordering, DynamicError> order_time_points(std::expected<std::partial_ordering, DynamicError> const &instant_cmp,
+                                                                                 rdf4cpp::OptionalTimezone const &atz,
+                                                                                 rdf4cpp::OptionalTimezone const &btz) noexcept {
+    if (!instant_cmp.has_value()) {
+        return std::unexpected(instant_cmp.error());
+    }
+    if (*instant_cmp == std::partial_ordering::less) {
+        return std::strong_ordering::less;
+    }
+    if (*instant_cmp == std::partial_ordering::greater) {
+        return std::strong_ordering::greater;
+    }
+    return atz <=> btz;
 }
 template<std::unsigned_integral T>
 constexpr T number_of_bits(T x) noexcept {

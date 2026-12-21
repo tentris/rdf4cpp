@@ -1012,8 +1012,52 @@ Literal Literal::cast_impl(datatypes::registry::DatatypeIDView target_dtid, stor
         return Literal::make_typed_unchecked(std::move(target_value->value), target_dtid, *target_e, node_storage);
     }
 
+    if (auto target_value = this->cast_via_cast_source(*this_e, *target_e); target_value.has_value()) {
+        return Literal::make_typed_unchecked(std::move(*target_value), target_dtid, *target_e, node_storage);
+    }
+
     // no conversion found
     return Literal{};
+}
+
+std::optional<std::any> Literal::cast_via_cast_source(datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
+                                                      datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) const {
+    using namespace datatypes::registry;
+
+    if (!target_e.cast_source_ops.has_value()) {
+        return std::nullopt;
+    }
+
+    auto const *source_e = DatatypeRegistry::get_entry(target_e.cast_source_ops->cast_source_type);
+    RDF4CPP_ASSERT(source_e != nullptr);
+
+    auto const to_source = DatatypeRegistry::get_common_type_conversion(value_e.conversion_table, source_e->conversion_table);
+    if (!to_source.has_value()) {
+        return std::nullopt;
+    }
+
+    // value must be of the source, of a subtype of it, or cast down to it (e.g. xsd:dateTime -> xsd:date -> xsd:gYear).
+    // A promotion of value is not permitted, so that xsd:date -> xsd:dateTime -> xsd:time stays an error
+    // - https://www.w3.org/TR/xpath-functions-31/#casting-from-primitive-to-primitive
+    bool promoted = true;
+    for (size_t s_off = 0; s_off < value_e.conversion_table.subtype_rank(); ++s_off) {
+        promoted = promoted && to_source->target_type_id != DatatypeIDView{value_e.conversion_table.conversion_at_index(s_off, 0).target_type_id};
+    }
+    if (promoted) {
+        return std::nullopt;
+    }
+
+    auto const source_value = to_source->inverted_convert_rhs(to_source->convert_lhs(this->value())); // only here, the value is costly
+    if (!source_value.has_value()) {
+        return std::nullopt;
+    }
+
+    auto target_value = target_e.cast_source_ops->cast_from(source_value->value);
+    if (!target_value.has_value()) {
+        return std::nullopt;
+    }
+
+    return std::move(target_value->value);
 }
 
 Literal Literal::cast(IRI const &target, storage::DynNodeStoragePtr node_storage) const {
@@ -1088,17 +1132,17 @@ Literal Literal::numeric_unop_impl(OpSelect op_select, storage::DynNodeStoragePt
     return Literal::make_typed_unchecked(std::move(op_res.result_value->value), op_res.result_type_id, *result_entry, node_storage);
 }
 
-std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                                                                       datatypes::registry::DatatypeIDView const &datatype,
-                                                                                                       Literal const &lhs,
-                                                                                                       Literal const &rhs) {
+template<auto fptr, auto inlined_fptr>
+Literal::values_cmp_result_t<fptr> Literal::compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                            datatypes::registry::DatatypeIDView const &datatype,
+                                                                            Literal const &lhs,
+                                                                            Literal const &rhs) {
     // rdf:langString does not inline its value, it inlines the language tag,
     // so its from_inlined is not usable here (see Literal::value)
     if (lhs.is_inlined() && rhs.is_inlined() && datatype != datatypes::rdf::LangString::datatype_id) {
-        if (entry.inlining_ops.has_value() && entry.inlining_ops->compare_inlined_fptr != nullptr) {
-            RDF4CPP_DEBUG_ASSERT(entry.inlining_ops->compare_inlined_fptr != nullptr);
-            return entry.inlining_ops->compare_inlined_fptr(lhs.backend_handle().node_id().literal_id(),
-                                                            rhs.backend_handle().node_id().literal_id());
+        if (entry.inlining_ops.has_value() && (*entry.inlining_ops).*inlined_fptr != nullptr) {
+            return ((*entry.inlining_ops).*inlined_fptr)(lhs.backend_handle().node_id().literal_id(),
+                                                         rhs.backend_handle().node_id().literal_id());
         }
     }
 
@@ -1128,27 +1172,16 @@ std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_v
         return lhs_lang_repr <=> rhs_lang_repr;
     }
 
-    return entry.compare_fptr(lhs.value(), rhs.value());
+    return (entry.*fptr)(lhs.value(), rhs.value());
 }
 
-std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering) const {
+// there is no comparison operator for the operands
+static constexpr std::unexpected no_operator{datatypes::DynamicError::Unsupported};
+
+std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_impl(Literal const &other) const {
     using datatypes::registry::DatatypeRegistry;
-    // there is no comparison operator for the operands
-    static constexpr std::unexpected no_operator{datatypes::DynamicError::Unsupported};
 
     if (this->handle_.null() || other.handle_.null()) {
-        if (out_alternative_ordering != nullptr) {
-            // ordering extensions (for e.g. ORDER BY) require that null nodes
-            // are always the smallest node
-            if (this->handle_.null() && other.handle_.null()) {
-                *out_alternative_ordering = std::strong_ordering::equivalent;
-            } else {
-                *out_alternative_ordering = this->handle_.null()
-                                                ? std::strong_ordering::less
-                                                : std::strong_ordering::greater;
-            }
-        }
-
         // "Apart from BOUND, COALESCE, NOT EXISTS and EXISTS, all functions and operators operate on RDF Terms and will produce a type error if any arguments are unbound."
         // - https://www.w3.org/TR/sparql11-query/#evaluation
         return no_operator;
@@ -1173,42 +1206,28 @@ std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_i
 
     auto const this_datatype = this->datatype_id();
     auto const other_datatype = other.datatype_id();
+    auto const *this_entry = DatatypeRegistry::get_entry(this_datatype);
+    auto const *other_entry = this_datatype == other_datatype ? this_entry : DatatypeRegistry::get_entry(other_datatype);
 
-    std::strong_ordering const datatype_cmp_res = this_datatype <=> other_datatype;
+    return this->compare_values<&DatatypeRegistry::DatatypeEntry::compare_fptr, &DatatypeRegistry::InliningOps::compare_inlined_fptr>(other, this_datatype, this_entry, other_datatype, other_entry);
+}
 
-    auto const this_entry = DatatypeRegistry::get_entry(this_datatype);
+template<auto fptr, auto inlined_fptr>
+Literal::values_cmp_result_t<fptr> Literal::compare_values(Literal const &other,
+                                                           datatypes::registry::DatatypeIDView const this_datatype,
+                                                           datatypes::registry::DatatypeRegistry::DatatypeEntry const *const this_entry,
+                                                           datatypes::registry::DatatypeIDView const other_datatype,
+                                                           datatypes::registry::DatatypeRegistry::DatatypeEntry const *const other_entry) const {
+    using datatypes::registry::DatatypeRegistry;
 
-    if (datatype_cmp_res == std::strong_ordering::equal) {
-        auto calc_alt_ordering = [&]() {
-            if (out_alternative_ordering != nullptr) {
-                // types equal, fallback to lexical form ordering
-                *out_alternative_ordering = this->lexical_form() <=> other.lexical_form();
-            }
-        };
+    if (this_entry == nullptr || this_entry->*fptr == nullptr || other_entry == nullptr || other_entry->*fptr == nullptr) {
+        return no_operator;
+    }
 
-        if (this_entry == nullptr || this_entry->compare_fptr == nullptr) {
-            calc_alt_ordering();
-            return no_operator;
-        }
-
-        auto const res = compare_values_of_same_datatype(*this_entry, this_datatype, *this, other);
-        if (res != std::partial_ordering::less && res != std::partial_ordering::greater) {
-            // std::partial_ordering::equivalent is needed for cases like `"0.0"^^xsd:double <=? "-0.0"^^xsd:double`
-            calc_alt_ordering();
-        }
-        return res;
+    // each datatype has one entry, so the same entry is the same datatype
+    if (this_entry == other_entry) {
+        return compare_values_of_same_datatype<fptr, inlined_fptr>(*this_entry, this_datatype, *this, other);
     } else {
-        if (out_alternative_ordering != nullptr) {
-            // types are different, the only useful alternative ordering is the type ordering
-            *out_alternative_ordering = datatype_cmp_res;
-        }
-
-        auto const other_entry = DatatypeRegistry::get_entry(other_datatype);
-
-        if (this_entry == nullptr || this_entry->compare_fptr == nullptr || other_entry == nullptr || other_entry->compare_fptr == nullptr) {
-            return no_operator;
-        }
-
         auto const equalizer = DatatypeRegistry::get_common_type_conversion(this_entry->conversion_table,
                                                                             other_entry->conversion_table);
 
@@ -1218,11 +1237,12 @@ std::expected<std::partial_ordering, datatypes::DynamicError> Literal::compare_i
 
         auto const equalized_compare_fptr = [&]() {
             if (equalizer->target_type_id == this_datatype) {
-                return this_entry->compare_fptr;
+                return this_entry->*fptr;
             }  else if (equalizer->target_type_id == other_datatype) {
-                return other_entry->compare_fptr;
+                return other_entry->*fptr;
             } else {
-                return DatatypeRegistry::get_compare(equalizer->target_type_id);
+                auto const target_entry = DatatypeRegistry::get_entry(equalizer->target_type_id);
+                return target_entry != nullptr ? target_entry->*fptr : nullptr;
             }
         }();
 
@@ -1257,19 +1277,56 @@ std::strong_ordering Literal::order(Literal const &other) const {
         return std::strong_ordering::equivalent;
     }
 
-    // default to equivalent; as required by compare_impl
-    // see doc for compare_impl
-    std::strong_ordering alternative_cmp_res = std::strong_ordering::equivalent;
-    auto const cmp_res = this->compare_impl(other, &alternative_cmp_res).value_or(std::partial_ordering::unordered);
-
-    if (cmp_res == std::partial_ordering::equivalent || cmp_res == std::partial_ordering::unordered) {
-        // return alternative ordering instead
-        return alternative_cmp_res;
-    } else if (cmp_res == std::partial_ordering::less) {
-        return std::strong_ordering::less;
-    } else { // cmp_res == std::partial_ordering::greater
-        return std::strong_ordering::greater;
+    if (this->handle_.null() || other.handle_.null()) {
+        // ordering extensions (for e.g. ORDER BY) require that null nodes
+        // are always the smallest node
+        return other.handle_.null() <=> this->handle_.null();
     }
+
+    using datatypes::registry::DatatypeRegistry;
+
+    auto const this_datatype = this->datatype_id();
+    auto const other_datatype = other.datatype_id();
+    auto const datatype_cmp_res = this_datatype <=> other_datatype;
+
+    auto const *this_entry = DatatypeRegistry::get_entry(this_datatype);
+    auto const *other_entry = this_entry;
+
+    if (datatype_cmp_res != std::strong_ordering::equal) {
+        other_entry = DatatypeRegistry::get_entry(other_datatype);
+
+        // The values of different datatypes have an order only inside one group (see DatatypeEntry::order_group).
+        // Without the groups three datatypes can form a cycle, e.g. if only two of them have a common type
+        auto const group_of = [](DatatypeRegistry::DatatypeEntry const *const entry, datatypes::registry::DatatypeIDView const datatype) noexcept {
+            // a manual entry (DatatypeRegistry::add) can have no conversion table, it is its own group
+            return entry != nullptr && !entry->conversion_table.is_empty() ? entry->order_group() : datatype;
+        };
+
+        if (auto const group_cmp_res = group_of(this_entry, this_datatype) <=> group_of(other_entry, other_datatype); group_cmp_res != std::strong_ordering::equal) {
+            return group_cmp_res;
+        }
+    }
+
+    auto const cmp_res = this->compare_values<&DatatypeRegistry::DatatypeEntry::order_fptr, &DatatypeRegistry::InliningOps::order_inlined_fptr>(other, this_datatype, this_entry, other_datatype, other_entry);
+    if (cmp_res.has_value()) {
+        if (*cmp_res != std::strong_ordering::equal) {
+            // got total order
+            return *cmp_res;
+        }
+
+        // equal values, but could be different datatypes
+        return datatype_cmp_res;
+    }
+
+    // No value order: unknown or not comparable datatype, no common type, or the order function failed.
+    // order must still separate all different terms (e.g. for std::set<Node>), so use an alternative ordering
+    if (datatype_cmp_res != std::strong_ordering::equal) {
+        // types are different, the only useful alternative ordering is the type ordering
+        return datatype_cmp_res;
+    }
+
+    // types equal, fallback to lexical form ordering: different terms of one type have different lexical forms
+    return this->lexical_form() <=> other.lexical_form();
 }
 
 TriBool Literal::eq(Literal const &other) const {
@@ -2449,15 +2506,48 @@ Literal Literal::now(storage::DynNodeStoragePtr node_storage) {
     return make_typed_from_value<datatypes::xsd::DateTime>(std::make_pair(t, opt), node_storage);
 }
 
+/**
+ * @return the date of an xsd:dateTime, xsd:dateTimeStamp or xsd:date literal, std::nullopt for other literals
+ */
+static std::optional<YearMonthDay> date_part(Literal const &lit) {
+    using namespace datatypes::xsd;
+
+    if (lit.datatype_eq<Date>()) {
+        return lit.value<Date>().first;
+    }
+    if (!lit.datatype_eq<DateTime>() && !lit.datatype_eq<DateTimeStamp>()) {
+        return std::nullopt;
+    }
+    return lit.cast_to_value<DateTime>().transform([](auto const &date_time) {
+        return util::deconstruct_timepoint(date_time.first).first;
+    });
+}
+
+/**
+ * @return the time of day of an xsd:dateTime, xsd:dateTimeStamp or xsd:time literal, std::nullopt for other literals
+ */
+static std::optional<std::chrono::hh_mm_ss<std::chrono::nanoseconds>> time_part(Literal const &lit) {
+    using namespace datatypes::xsd;
+
+    if (lit.datatype_eq<Time>()) {
+        return std::chrono::hh_mm_ss{lit.value<Time>().first % std::chrono::days{1}}; // 24:00:00 has hour 0
+    }
+    if (!lit.datatype_eq<DateTime>() && !lit.datatype_eq<DateTimeStamp>()) {
+        return std::nullopt;
+    }
+    return lit.cast_to_value<DateTime>().transform([](auto const &date_time) {
+        return std::chrono::hh_mm_ss{Time::cast_from(date_time)->first}; // this cast has no error
+    });
+}
+
 std::optional<Year> Literal::year() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Date>()
-            && !datatype_eq<datatypes::xsd::GYearMonth>() && !datatype_eq<datatypes::xsd::GYear>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto [date, _] = util::deconstruct_timepoint(casted->first);
-    return date.year();
+    if (datatype_eq<datatypes::xsd::GYear>()) {
+        return this->value<datatypes::xsd::GYear>().first;
+    }
+    if (datatype_eq<datatypes::xsd::GYearMonth>()) {
+        return this->value<datatypes::xsd::GYearMonth>().first.year();
+    }
+    return date_part(*this).transform([](auto const &date) { return date.year(); });
 }
 
 Literal Literal::as_year(storage::DynNodeStoragePtr node_storage) const {
@@ -2468,14 +2558,16 @@ Literal Literal::as_year(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::month> Literal::month() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Date>()
-        && !datatype_eq<datatypes::xsd::GYearMonth>() && !datatype_eq<datatypes::xsd::GMonthDay>() && !datatype_eq<datatypes::xsd::GMonth>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto [date, _] = util::deconstruct_timepoint(casted->first);
-    return date.month();
+    if (datatype_eq<datatypes::xsd::GMonth>()) {
+        return this->value<datatypes::xsd::GMonth>().first;
+    }
+    if (datatype_eq<datatypes::xsd::GYearMonth>()) {
+        return this->value<datatypes::xsd::GYearMonth>().first.month();
+    }
+    if (datatype_eq<datatypes::xsd::GMonthDay>()) {
+        return this->value<datatypes::xsd::GMonthDay>().first.month();
+    }
+    return date_part(*this).transform([](auto const &date) { return date.month(); });
 }
 
 Literal Literal::as_month(storage::DynNodeStoragePtr node_storage) const {
@@ -2486,14 +2578,13 @@ Literal Literal::as_month(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::day> Literal::day() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Date>()
-        && !datatype_eq<datatypes::xsd::GMonthDay>() && !datatype_eq<datatypes::xsd::GDay>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto [date, _] = util::deconstruct_timepoint(casted->first);
-    return date.day();
+    if (datatype_eq<datatypes::xsd::GDay>()) {
+        return this->value<datatypes::xsd::GDay>().first;
+    }
+    if (datatype_eq<datatypes::xsd::GMonthDay>()) {
+        return this->value<datatypes::xsd::GMonthDay>().first.day();
+    }
+    return date_part(*this).transform([](auto const &date) { return date.day(); });
 }
 
 Literal Literal::as_day(storage::DynNodeStoragePtr node_storage) const {
@@ -2504,13 +2595,7 @@ Literal Literal::as_day(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::hours> Literal::hours() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Time>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto [_, time] = util::deconstruct_timepoint(casted->first);
-    return std::chrono::hh_mm_ss{std::chrono::duration_cast<std::chrono::nanoseconds>(time)}.hours();
+    return time_part(*this).transform([](auto const &time) { return time.hours(); });
 }
 
 Literal Literal::as_hours(storage::DynNodeStoragePtr node_storage) const {
@@ -2521,13 +2606,7 @@ Literal Literal::as_hours(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::minutes> Literal::minutes() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Time>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto [_, time] = util::deconstruct_timepoint(casted->first);
-    return std::chrono::hh_mm_ss{std::chrono::duration_cast<std::chrono::nanoseconds>(time)}.minutes();
+    return time_part(*this).transform([](auto const &time) { return time.minutes(); });
 }
 
 Literal Literal::as_minutes(storage::DynNodeStoragePtr node_storage) const {
@@ -2538,14 +2617,7 @@ Literal Literal::as_minutes(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::chrono::nanoseconds> Literal::seconds() const {
-    if (!datatype_eq<datatypes::xsd::DateTime>() && !datatype_eq<datatypes::xsd::DateTimeStamp>() && !datatype_eq<datatypes::xsd::Time>())
-        return std::nullopt;
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto [_, t] = util::deconstruct_timepoint(casted->first);
-    std::chrono::hh_mm_ss const time{std::chrono::duration_cast<std::chrono::nanoseconds>(t)};
-    return time.seconds() + time.subseconds();
+    return time_part(*this).transform([](auto const &time) { return time.seconds() + time.subseconds(); });
 }
 
 Literal Literal::as_seconds(storage::DynNodeStoragePtr node_storage) const {
@@ -2555,12 +2627,34 @@ Literal Literal::as_seconds(storage::DynNodeStoragePtr node_storage) const {
     return Literal::make_typed_from_value<datatypes::xsd::Decimal>(Decimal128{r->count(), 9}, select_node_storage(node_storage));
 }
 
+/**
+ * @return the timezone part of lit if it is one of Ts, std::nullopt if not
+ */
+template<typename ...Ts>
+static std::optional<OptionalTimezone> timezone_part_of(Literal const &lit) {
+    std::optional<OptionalTimezone> res;
+    (void) ((lit.datatype_eq<Ts>() && (res.emplace(lit.value<Ts>().second), true)) || ...);
+    return res;
+}
+
+/**
+ * @return the timezone part of a literal with a date or time value, std::nullopt if lit has no such value
+ */
+static std::optional<OptionalTimezone> timezone_part(Literal const &lit) {
+    using namespace datatypes::xsd;
+
+    // these datatypes have a timezone, but they do not cast to xsd:dateTime
+    if (auto const tz = timezone_part_of<Time, GYear, GMonth, GDay, GYearMonth, GMonthDay>(lit); tz.has_value()) {
+        return tz;
+    }
+
+    return lit.cast_to_value<DateTime>().transform([](auto const &date_time) {
+        return date_time.second;
+    });
+}
+
 std::optional<Timezone> Literal::timezone() const {
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto tz = casted->second;
-    return tz;
+    return timezone_part(*this).value_or(std::nullopt);
 }
 
 Literal Literal::as_timezone(storage::DynNodeStoragePtr node_storage) const {
@@ -2571,13 +2665,12 @@ Literal Literal::as_timezone(storage::DynNodeStoragePtr node_storage) const {
 }
 
 std::optional<std::string> Literal::tz() const {
-    auto casted = this->cast_to_value<datatypes::xsd::DateTime>();
-    if (!casted.has_value())
-        return std::nullopt;
-    auto tz = casted->second;
+    auto const tz = timezone_part(*this);
     if (!tz.has_value())
+        return std::nullopt;
+    if (!tz->has_value())
         return "";
-    return tz->to_canonical_string();
+    return (*tz)->to_canonical_string();
 }
 Literal Literal::as_tz(storage::DynNodeStoragePtr node_storage) const {
     auto r = this->tz();

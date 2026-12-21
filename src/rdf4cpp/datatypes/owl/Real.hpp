@@ -29,6 +29,9 @@ template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<owl_real>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<owl_real>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
 std::expected<capabilities::Numeric<owl_real>::abs_result_cpp_type, DynamicError> capabilities::Numeric<owl_real>::abs(cpp_type const &operand) noexcept;
 
 template<>

@@ -68,14 +68,12 @@ std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_
 }
 
 template<>
-template<>
-capabilities::Promotable<xsd_gMonthDay>::promoted_cpp_type<0> capabilities::Promotable<xsd_gMonthDay>::promote<0>(cpp_type const &value) noexcept {
-    return std::make_pair(YearMonthDay{rdf4cpp::util::time_point_replacement_date.year(), value.first.month(), value.first.day()}, value.second);
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gMonthDay>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
 }
 
 template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gMonthDay>::cpp_type, DynamicError> capabilities::Promotable<xsd_gMonthDay>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
+std::expected<capabilities::CastableFrom<xsd_gMonthDay>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gMonthDay>::cast_from(cast_source_cpp_type const &value) noexcept {
     return std::make_pair(value.first.month() / value.first.day(), value.second);
 }
 #endif
@@ -84,6 +82,6 @@ template struct LiteralDatatypeImpl<xsd_gMonthDay,
                                     capabilities::Comparable,
                                     capabilities::FixedId,
                                     capabilities::Inlineable,
-                                    capabilities::Promotable>;
+                                    capabilities::CastableFrom>;
 
 }  // namespace rdf4cpp::datatypes::registry

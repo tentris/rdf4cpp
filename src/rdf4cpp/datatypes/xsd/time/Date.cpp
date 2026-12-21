@@ -77,12 +77,18 @@ capabilities::Promotable<xsd_date>::promoted_cpp_type<0> capabilities::Promotabl
 template<>
 template<>
 std::expected<capabilities::Promotable<xsd_date>::cpp_type, DynamicError> capabilities::Promotable<xsd_date>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
-    return std::make_pair(YearMonthDay{std::chrono::floor<std::chrono::days>(value.first)}, value.second);
+    // not floor<std::chrono::days>, its day count overflows for large years
+    return std::make_pair(rdf4cpp::util::deconstruct_timepoint(value.first).first, value.second);
 }
 
 template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_date>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return rdf4cpp::datatypes::registry::util::compare_time_points(date_to_tp(lhs.first), lhs.second, date_to_tp(rhs.first), rhs.second);
+}
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_date>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
 }
 
 template<>
@@ -96,21 +102,21 @@ capabilities::Timepoint<xsd_date>::timepoint_sub(cpp_type const &lhs, cpp_type c
 template<>
 std::expected<capabilities::Timepoint<xsd_date>::cpp_type, DynamicError>
 capabilities::Timepoint<xsd_date>::timepoint_duration_add(cpp_type const &tp, timepoint_duration_operand_cpp_type const &dur) noexcept {
-    auto const super_tp = Promotable<xsd_date>::promote(tp);
-    auto res_tp = util::add_duration_to_date_time(super_tp.first, dur);
+    try {
+        auto const super_tp = Promotable<xsd_date>::promote(tp);
+        auto res_tp = util::add_duration_to_date_time(super_tp.first, dur);
 
-    auto [date, _] = rdf4cpp::util::deconstruct_timepoint(res_tp);
-    return std::make_pair(date, super_tp.second);
+        auto [date, _] = rdf4cpp::util::deconstruct_timepoint(res_tp);
+        return std::make_pair(date, super_tp.second);
+    } catch (std::overflow_error const &) {
+        return std::unexpected(DynamicError::OverOrUnderFlow);
+    }
 }
 
 template<>
 std::expected<capabilities::Timepoint<xsd_date>::cpp_type, DynamicError>
 capabilities::Timepoint<xsd_date>::timepoint_duration_sub(cpp_type const &tp, timepoint_duration_operand_cpp_type const &dur) noexcept {
-    auto const super_tp = Promotable<xsd_date>::promote(tp);
-    auto res_tp = util::add_duration_to_date_time(super_tp.first, std::make_pair(-dur.first, -dur.second));
-
-    auto [date, _] = rdf4cpp::util::deconstruct_timepoint(res_tp);
-    return std::make_pair(date, super_tp.second);
+    return timepoint_duration_add(tp, std::make_pair(-dur.first, -dur.second));
 }
 
 #endif

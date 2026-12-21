@@ -150,6 +150,7 @@ concept LogicalLiteralDatatype = LiteralDatatype<LiteralDatatypeImpl> && require
 template<typename LiteralDatatypeImpl>
 concept ComparableLiteralDatatype = LiteralDatatype<LiteralDatatypeImpl> && requires (typename LiteralDatatypeImpl::cpp_type const &lhs, typename LiteralDatatypeImpl::cpp_type const &rhs) {
                                                                                 { LiteralDatatypeImpl::compare(lhs, rhs) } -> std::convertible_to<std::expected<std::partial_ordering, DynamicError>>;
+                                                                                { LiteralDatatypeImpl::order(lhs, rhs) } -> std::convertible_to<std::expected<std::strong_ordering, DynamicError>>;
                                                                             };
 
 template<typename LiteralDatatypeImpl>
@@ -171,6 +172,12 @@ concept SubtypedLiteralDatatype = LiteralDatatype<LiteralDatatypeImpl> && requir
                                                                               { LiteralDatatypeImpl::template into_supertype<0>(value) } -> std::convertible_to<typename LiteralDatatypeImpl::template super_cpp_type<0>>;
                                                                               { LiteralDatatypeImpl::template from_supertype<0>(super_value) } -> std::convertible_to<std::expected<typename LiteralDatatypeImpl::cpp_type, DynamicError>>;
                                                                           };
+
+template<typename LiteralDatatypeImpl>
+concept CastableFromLiteralDatatype = LiteralDatatype<LiteralDatatypeImpl> && requires(typename LiteralDatatypeImpl::cast_source_cpp_type const &source_value) {
+                                                                                  requires LiteralDatatype<typename LiteralDatatypeImpl::cast_source>;
+                                                                                  { LiteralDatatypeImpl::cast_from(source_value) } -> std::convertible_to<std::expected<typename LiteralDatatypeImpl::cpp_type, DynamicError>>;
+                                                                              };
 
 /**
  * only exists to resolve a circular lookup problem in LiteralDatatypeImpl::datatype_id

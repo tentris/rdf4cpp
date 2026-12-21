@@ -624,14 +624,27 @@ TEST_CASE("cross compare") {
     using namespace rdf4cpp;
 
     CHECK(Literal::make_typed<datatypes::xsd::Date>("2042-5-5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::Date>("2042-5-5") > Literal::make_typed<datatypes::xsd::GDay>("---5"));
-    CHECK(Literal::make_typed<datatypes::xsd::GDay>("---5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GMonth>("--5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GYear>("2043") > Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GYearMonth>("2043-5") > Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::GMonthDay>("--5-5") < Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0"));
-    CHECK(Literal::make_typed<datatypes::xsd::Time>("12:0:0") > Literal::make_typed<datatypes::xsd::DateTime>("1972-1-1T10:0:0"));
     CHECK(Literal::make_typed<datatypes::xsd::DateTimeStamp>("1972-12-31T12:0:0Z") > Literal::make_typed<datatypes::xsd::DateTime>("1972-12-31T10:0:0Z"));
+
+    // the g types and xsd:time have no implicit conversion, so they compare with no other datatype
+    // - https://github.com/tentris/rdf4cpp/issues/393
+    auto const date = Literal::make_typed<datatypes::xsd::Date>("2042-5-5");
+    auto const date_time = Literal::make_typed<datatypes::xsd::DateTime>("2042-5-5T10:0:0");
+    for (auto const &lit : {Literal::make_typed<datatypes::xsd::GDay>("---5"),
+                            Literal::make_typed<datatypes::xsd::GMonth>("--5"),
+                            Literal::make_typed<datatypes::xsd::GYear>("2043"),
+                            Literal::make_typed<datatypes::xsd::GYearMonth>("2043-5"),
+                            Literal::make_typed<datatypes::xsd::GMonthDay>("--5-5"),
+                            Literal::make_typed<datatypes::xsd::Time>("12:0:0")}) {
+        CAPTURE(lit);
+
+        for (auto const &other : {date, date_time}) {
+            CHECK(lit.lt(other) == TriBool::Err);
+            CHECK(other.lt(lit) == TriBool::Err);
+            CHECK(lit.eq(other) == TriBool::Err);
+            CHECK(lit.compare(other) == std::partial_ordering::unordered);
+        }
+    }
 
     CHECK(Literal::make_typed<datatypes::xsd::YearMonthDuration>("P1Y") < Literal::make_typed<datatypes::xsd::Duration>("P1YT1H"));
     CHECK(Literal::make_typed<datatypes::xsd::DayTimeDuration>("PT1H") < Literal::make_typed<datatypes::xsd::Duration>("P1YT1H"));
@@ -697,6 +710,14 @@ TEST_CASE("Literal API") {
     CHECK(Literal::make_typed<datatypes::xsd::GDay>("---3+1:30").as_tz() == Literal::make_simple("+01:30"));
     CHECK(Literal::make_typed<datatypes::xsd::GDay>("---3").as_tz() == Literal::make_simple(""));
     CHECK(Literal::make_simple("5").as_tz().null());
+}
+
+TEST_CASE("the hour of the time 24:00:00 is 0") {
+    using namespace rdf4cpp;
+
+    // fn:hours-from-time(xs:time("24:00:00")) returns 0
+    // - https://www.w3.org/TR/xpath-functions-31/#func-hours-from-time
+    CHECK(Literal::make_typed<datatypes::xsd::Time>("24:00:00").as_hours() == Literal::make_typed<datatypes::xsd::Integer>("0"));
 }
 
 TEST_CASE("arithmetic") {
@@ -777,6 +798,19 @@ TEST_CASE("arithmetic") {
     CHECK((Literal::make_typed<datatypes::xsd::YearMonthDuration>("P4Y") / Literal::make_typed<datatypes::xsd::YearMonthDuration>("P2Y")) == Literal::make_typed<datatypes::xsd::Decimal>("2"));
 }
 
+TEST_CASE("adding a duration with a result before the year 0000") {
+    using namespace rdf4cpp;
+    using namespace rdf4cpp::datatypes;
+
+    CHECK((Literal::make_typed<xsd::Date>("-0043-03-15") + Literal::make_typed<xsd::DayTimeDuration>("P1D")) == Literal::make_typed<xsd::Date>("-0043-03-16"));
+    CHECK((Literal::make_typed<xsd::DateTime>("0001-01-01T00:00:00") + Literal::make_typed<xsd::Duration>("-P1Y1M")) == Literal::make_typed<xsd::DateTime>("-0001-12-01T00:00:00"));
+
+    // two durations compare as their sums with the reference dateTimes, e.g. 1696-09-01T00:00:00Z
+    // - https://www.w3.org/TR/xmlschema11-2/#duration
+    CHECK(Literal::make_typed<xsd::Duration>("-P1904Y3M") < Literal::make_typed<xsd::Duration>("-P1904Y2M"));
+    CHECK(Literal::make_typed<xsd::Duration>("-P1696Y9MT1S").order(Literal::make_typed<xsd::Duration>("-P1696Y8M")) == std::strong_ordering::less); // the months and the seconds differ, so order does not use the fast path
+}
+
 TEST_CASE("misc") {
     using namespace rdf4cpp;
 
@@ -806,7 +840,49 @@ TEST_CASE("misc") {
     }
 }
 
-// keep this test case last: on failure it can end the process
+TEST_CASE("casts between date and time datatypes") {
+    using namespace rdf4cpp;
+    using namespace rdf4cpp::datatypes;
+
+    // source, then one cell for each target in the same order: Y is supported, N is not supported
+    // - https://www.w3.org/TR/xpath-functions-31/#casting-from-primitive-to-primitive
+    std::array<std::pair<Literal, std::string_view>, 8> const table{
+            std::pair{Literal::make_typed<xsd::DateTime>("2000-03-05T10:00:00"), "YYYYYYYY"},
+            std::pair{Literal::make_typed<xsd::Time>("10:00:00"), "NYNNNNNN"},
+            std::pair{Literal::make_typed<xsd::Date>("2000-03-05"), "YNYYYYYY"},
+            std::pair{Literal::make_typed<xsd::GYearMonth>("2000-03"), "NNNYNNNN"},
+            std::pair{Literal::make_typed<xsd::GYear>("2000"), "NNNNYNNN"},
+            std::pair{Literal::make_typed<xsd::GMonthDay>("--03-05"), "NNNNNYNN"},
+            std::pair{Literal::make_typed<xsd::GDay>("---05"), "NNNNNNYN"},
+            std::pair{Literal::make_typed<xsd::GMonth>("--03"), "NNNNNNNY"}};
+
+    for (auto const &[source, row] : table) {
+        for (size_t target_ix = 0; target_ix < table.size(); ++target_ix) {
+            auto const target = table[target_ix].first.datatype();
+            CAPTURE(source);
+            CAPTURE(target);
+
+            CHECK(source.cast(target).null() == (row[target_ix] == 'N'));
+        }
+    }
+
+    // a subtype casts as its supertype
+    auto const stamp = Literal::make_typed<xsd::DateTimeStamp>("2000-03-05T10:00:00Z");
+    CHECK(stamp.cast<xsd::Time>().order_eq(Literal::make_typed<xsd::Time>("10:00:00Z")));
+    CHECK(stamp.cast<xsd::GYear>().order_eq(Literal::make_typed<xsd::GYear>("2000Z")));
+
+    // xsd:dateTime goes down through xsd:date
+    CHECK(table[0].first.cast<xsd::GYearMonth>().order_eq(table[3].first));
+    CHECK(table[0].first.cast<xsd::GMonthDay>().order_eq(table[5].first));
+    CHECK(table[2].first.cast<xsd::GDay>().order_eq(table[6].first));
+
+    // a dateTime before 1970 has a negative time point: its time of day needs floor, not truncation
+    auto const early = Literal::make_typed<xsd::DateTime>("1969-12-31T10:20:30");
+    CHECK(early.cast<xsd::Time>().lexical_form() == "10:20:30");
+    CHECK(early.as_hours() == Literal::make_typed<xsd::Integer>("10"));
+}
+
+// keep the test cases below last: on failure they can end the process
 TEST_CASE("dateTime comparison with an overflow is an error") {
     using namespace rdf4cpp;
 
@@ -824,4 +900,32 @@ TEST_CASE("dateTime comparison with an overflow is an error") {
     storage::reference_node_storage::SyncReferenceNodeStorage other_ns{};
     CHECK(a.eq(b) == TriBool::Err);
     CHECK(a.eq(a.to_node_storage(other_ns)) == TriBool::Err);
+}
+
+TEST_CASE("time parts of a dateTime with a year that does not fit into std::chrono::days") {
+    using namespace rdf4cpp;
+    using namespace rdf4cpp::datatypes;
+
+    auto const large = Literal::make_typed<xsd::DateTime>(std::format("{}-12-31T23:59:59", std::numeric_limits<int64_t>::max()));
+    CHECK(large.as_hours() == Literal::make_typed<xsd::Integer>("23"));
+    CHECK(large.as_minutes() == Literal::make_typed<xsd::Integer>("59"));
+    CHECK(large.as_seconds() == Literal::make_typed<xsd::Decimal>("59"));
+    CHECK(large.cast<xsd::Time>().order_eq(Literal::make_typed<xsd::Time>("23:59:59")));
+    CHECK(large.cast<xsd::Date>().lexical_form() == std::format("{}-12-31", std::numeric_limits<int64_t>::max()));
+}
+
+TEST_CASE("adding a duration to a date with a result before the smallest year is an error") {
+    using namespace rdf4cpp;
+    using namespace rdf4cpp::datatypes;
+
+    constexpr auto min_year = std::numeric_limits<int64_t>::min();
+
+    // the sum is in the smallest year
+    CHECK((Literal::make_typed<xsd::Date>(std::format("{}-01-15", min_year + 1)) + Literal::make_typed<xsd::Duration>("-P1M")) == Literal::make_typed<xsd::Date>(std::format("{}-12-15", min_year)));
+
+    // the sum is 1 to 11 months before the smallest year
+    auto const min_date = Literal::make_typed<xsd::Date>(std::format("{}-01-15", min_year));
+    CHECK((min_date + Literal::make_typed<xsd::Duration>("-P1M")).null());
+    CHECK((min_date + Literal::make_typed<xsd::Duration>("-P11M")).null());
+    CHECK((min_date - Literal::make_typed<xsd::YearMonthDuration>("P1M")).null());
 }

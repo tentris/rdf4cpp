@@ -778,3 +778,27 @@ TEST_CASE("datatype IRIs") {
     CHECK_EQ(x, y);
     CHECK_EQ(x.backend_handle(), y.backend_handle());
 }
+
+// keep this test case last: on failure it ends the process
+TEST_CASE("order of a literal of a datatype registered with DatatypeRegistry::add") {
+    using datatypes::registry::DatatypeRegistry;
+
+    // an entry from for_search has no conversion table, no compare and no order function
+    // the registry is global: no other test case uses this IRI, and add replaces the entry in the second run of main
+    constexpr std::string_view datatype_iri = "http://example.org/registered-with-add";
+    auto entry = DatatypeRegistry::DatatypeEntry::for_search(datatype_iri);
+    entry.factory_fptr = [](std::string_view const s) -> std::any { return std::string{s}; };
+    entry.serialize_canonical_string_fptr = [](std::any const &value, writer::BufWriterParts const parts) noexcept {
+        return writer::write_str(std::any_cast<std::string const &>(value), parts);
+    };
+    entry.serialize_simplified_string_fptr = entry.serialize_canonical_string_fptr;
+    DatatypeRegistry::add(entry);
+
+    auto const a = Literal::make_typed("a", IRI{datatype_iri});
+    auto const one = Literal::make_typed<datatypes::xsd::Integer>("1");
+
+    // the datatype of a is its own group, so the group order decides: the group of xsd:integer (xsd:double, a fixed id) is before an IRI
+    CHECK(a.order(one) == std::strong_ordering::greater);
+    CHECK(one.order(a) == std::strong_ordering::less);
+    CHECK(std::set<Node>{a, one}.size() == 2);
+}

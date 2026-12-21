@@ -42,6 +42,9 @@ template<>
 std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_date>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_date>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_date>::try_into_inlined(cpp_type const &value) noexcept;
 
 template<>
