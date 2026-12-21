@@ -646,7 +646,9 @@ inline void DatatypeRegistry::add() noexcept {
             return CastSourceOps{
                     .cast_source_type = LiteralDatatype_t::cast_source::datatype_id,
                     .cast_from = [](std::any const &value) noexcept -> std::expected<util::AnyValue, DynamicError> {
-                        auto const maybe_casted = LiteralDatatype_t::cast_from(std::any_cast<typename LiteralDatatype_t::cast_source_cpp_type const &>(value));
+                        // cast_from can return any type that converts to this one, the std::any must hold cpp_type
+                        std::expected<typename LiteralDatatype_t::cpp_type, DynamicError> const maybe_casted =
+                                LiteralDatatype_t::cast_from(std::any_cast<typename LiteralDatatype_t::cast_source_cpp_type const &>(value));
 
                         if (!maybe_casted.has_value()) {
                             return std::unexpected(maybe_casted.error());

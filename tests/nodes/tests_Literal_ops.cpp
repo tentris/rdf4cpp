@@ -499,6 +499,27 @@ inline capabilities::Default<E>::cpp_type capabilities::Default<E>::from_string(
 
 }  // namespace rdf4cpp::datatypes::registry
 
+namespace {
+struct CastTarget : datatypes::registry::capabilities::Default<datatypes::registry::xsd_int> {
+    static constexpr datatypes::registry::util::ConstexprString identifier{"https://example.org/cast-target"};
+    static constexpr datatypes::registry::DatatypeIDView datatype_id{identifier};
+    using cast_source = datatypes::xsd::Short;
+    using cast_source_cpp_type = cast_source::cpp_type;
+
+    // the result type is not cpp_type, but it converts to it
+    static std::expected<cast_source_cpp_type, datatypes::DynamicError> cast_from(cast_source_cpp_type value) noexcept {
+        return value;
+    }
+};
+} // namespace
+
+TEST_CASE("A cast converts the result to the target C++ type") {
+    static_assert(datatypes::CastableFromLiteralDatatype<CastTarget>);
+    datatypes::registry::DatatypeRegistry::add<CastTarget>();
+    auto const source = Literal::make_typed<datatypes::xsd::Short>("42");
+    CHECK(source.cast_to_value<CastTarget>() == 42);
+}
+
 namespace rdf4cpp::datatypes::xsd {
 inline E const e_instance;
 inline A const a_instance;
