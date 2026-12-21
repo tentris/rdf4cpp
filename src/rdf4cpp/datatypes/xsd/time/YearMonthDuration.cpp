@@ -85,7 +85,7 @@ capabilities::Inlineable<xsd_yearMonthDuration>::cpp_type capabilities::Inlineab
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_yearMonthDuration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_yearMonthDuration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return lhs <=> rhs;
 }
 

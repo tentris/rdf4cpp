@@ -163,17 +163,43 @@ private:
      * @brief the implementation of the value comparison function
      *
      * @param other the literal to compare to
-     * @param out_alternative_ordering optional out parameter to receive an alternative ordering (for ordering extensions).
-     *      Note: If present it is expected to be defaulted to std::strong_ordering::equivalent.
-     *      It is populated based on the following rules:
-     *          - (null, non-null) => less
-     *          - (non-null, null) => greater
-     *          - (non-null, non-null) and equal type => lexical form ordering
-     *          - (non-null, non-null) and different type => type ordering
-     *
-     * @return the ordering of the values of this and other; if there is a value ordering
+     * @return the ordering of the values of this and other; an error if no comparison operator exists for them
+     *      (a type error) or if the operator failed. An operator can give unordered, e.g. for NaN.
      */
-    std::partial_ordering compare_impl(Literal const &other, std::strong_ordering *out_alternative_ordering = nullptr) const;
+    std::expected<std::partial_ordering, datatypes::DynamicError> compare_impl(Literal const &other) const;
+
+    /**
+     * the result type of the DatatypeEntry function that fptr names
+     */
+    template<auto fptr>
+    using values_cmp_result_t = decltype((std::declval<datatypes::registry::DatatypeRegistry::DatatypeEntry const &>().*fptr)(std::declval<std::any const &>(), std::declval<std::any const &>()));
+
+    /**
+     * @brief compares the values of two non-null literals with the functions of their (common) datatype
+     *
+     * @tparam fptr the DatatypeEntry member to compare with (compare_fptr or order_fptr)
+     * @tparam inlined_fptr the InliningOps member that belongs to fptr
+     * @param other the literal to compare to
+     * @param this_datatype the datatype of this
+     * @param this_entry the registry entry of this_datatype, nullptr if it is not registered
+     * @param other_datatype the datatype of other
+     * @param other_entry the registry entry of other_datatype, nullptr if it is not registered
+     * @return the result of the function; DynamicError::Unsupported if this and other have no such function
+     */
+    template<auto fptr, auto inlined_fptr>
+    values_cmp_result_t<fptr> compare_values(Literal const &other,
+                                             datatypes::registry::DatatypeIDView this_datatype,
+                                             datatypes::registry::DatatypeRegistry::DatatypeEntry const *this_entry,
+                                             datatypes::registry::DatatypeIDView other_datatype,
+                                             datatypes::registry::DatatypeRegistry::DatatypeEntry const *other_entry) const;
+
+    /**
+     * FILTER result of a comparison operator that holds for the accepted orderings
+     *
+     * @return Err for a type error, false for a comparison with NaN, else if compare_impl gives one of accepted
+     */
+    template<std::same_as<std::partial_ordering> ...Ord>
+    TriBool compare_is(Literal const &other, Ord ...accepted) const;
 
     /**
      * @brief compares the values of two non-null literals that are known to share a datatype
@@ -183,10 +209,11 @@ private:
      * @param rhs the right-hand side literal of the comparison
      * @return the ordering of the values of lhs and rhs
      */
-    static std::partial_ordering compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
-                                                                 datatypes::registry::DatatypeIDView const &datatype,
-                                                                 Literal const &lhs,
-                                                                 Literal const &rhs);
+    template<auto fptr, auto inlined_fptr>
+    static values_cmp_result_t<fptr> compare_values_of_same_datatype(datatypes::registry::DatatypeRegistry::DatatypeEntry const &entry,
+                                                                     datatypes::registry::DatatypeIDView const &datatype,
+                                                                     Literal const &lhs,
+                                                                     Literal const &rhs);
 
     /**
      * get the DatatypeIDView for the datatype of *this,
@@ -302,6 +329,17 @@ private:
     auto serialize_lexical_form_impl(C &&consume) const;
 
     [[nodiscard]] Literal cast_impl(datatypes::registry::DatatypeIDView target_dtid, storage::DynNodeStoragePtr node_storage) const;
+
+    /**
+     * Casts the value of this to a datatype that has a cast-only source (see datatypes::registry::capabilities::CastableFrom)
+     *
+     * @param value_e the registry entry of the datatype of this
+     * @param target_e the registry entry of the target datatype
+     * @return the value of this as target datatype; std::nullopt if the target has no cast-only source
+     *      or if this does not cast to that source
+     */
+    [[nodiscard]] std::optional<std::any> cast_via_cast_source(datatypes::registry::DatatypeRegistry::DatatypeEntry const &value_e,
+                                                               datatypes::registry::DatatypeRegistry::DatatypeEntry const &target_e) const;
 
     explicit Literal(storage::identifier::NodeBackendHandle handle) noexcept;
 
@@ -860,6 +898,10 @@ public:
             return std::any_cast<typename T::cpp_type const &>(target_value->value);
         }
 
+        if (auto const target_value = this->cast_via_cast_source(*this_e, *target_e); target_value.has_value()) {
+            return std::any_cast<typename T::cpp_type const &>(*target_value);
+        }
+
         // no conversion found
         return std::nullopt;
     }
@@ -1051,6 +1093,7 @@ public:
      * The literal comparison function for SPARQL filters (FILTER).
      * In contrast to Node, here we can provide a combined "compare" function
      * here because for Literals the definitions of ==/!= and </<=/>/>= are not split in the SPARQL spec.
+     * The exception is a datatype without comparison operator: eq and ne are RDFterm-equal for it, compare is unordered.
      *
      * https://www.w3.org/TR/sparql11-query/#OperatorMapping
      */
@@ -1061,12 +1104,14 @@ public:
      * For FILTER semantics use compare.
      *
      * @return similar to `compare` but:
-     *      - all values of an incomparable type are considered equivalent
+     *      - the value ordering is total (see Comparable::order), e.g. NaN is greater than INF
      *      - a null literal is the smallest possible value of all types
+     *      - the group ordering (see DatatypeEntry::order_group) replaces the value ordering for types in different groups
      *      - the type ordering replaces the value ordering in the following cases
      *          - the values are equal
      *          - at least one of the value's types is not comparable
-     *          - there is no viable conversion to a common type to check for equality
+     *          - the order function failed
+     *      - the lexical form ordering replaces the type ordering for two values of one type without a value ordering
      */
     [[nodiscard]] std::strong_ordering order(Literal const &other) const;
 
@@ -1098,11 +1143,13 @@ public:
 
     /**
      * Equivalent to this->compare(other)
+     * @note can be unordered where operator== is true (RDFterm-equal), see compare
      */
     std::partial_ordering operator<=>(Literal const &other) const;
 
     /**
      * Equivalent to this->eq(other)
+     * @note can be true where operator<=> is unordered (RDFterm-equal), see compare
      */
     bool operator==(Literal const &other) const;
 

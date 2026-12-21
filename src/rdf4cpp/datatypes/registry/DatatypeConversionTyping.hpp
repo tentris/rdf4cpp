@@ -182,6 +182,13 @@ public:
     }
 
     /**
+     * @return true if this is a table from empty(), so not the table of a datatype type
+     */
+    [[nodiscard]] inline bool is_empty() const noexcept {
+        return s_rank == 0;
+    }
+
+    /**
      * @param subtype_offset how many subtype substitutions up to calculate the promotion rank
      * @return the type's promotion rank at a given subtype offset
      */

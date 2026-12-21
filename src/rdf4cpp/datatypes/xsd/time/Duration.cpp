@@ -186,29 +186,63 @@ capabilities::Inlineable<xsd_duration>::cpp_type capabilities::Inlineable<xsd_du
     return std::make_pair(months, std::chrono::milliseconds{sec});
 }
 
+// the order of two durations is the order of these dateTimes plus the durations
+// https://www.w3.org/TR/xmlschema11-2/#duration
+static constexpr std::array<rdf4cpp::TimePoint, 4> to_compare{
+        rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1696}, std::chrono::month{9}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
+        rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1697}, std::chrono::month{2}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
+        rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1903}, std::chrono::month{3}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
+        rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1903}, std::chrono::month{7}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
+};
+
+// compares tp + lhs with tp + rhs
+static std::expected<std::partial_ordering, DynamicError> compare_at(rdf4cpp::TimePoint const &tp,
+                                                                     capabilities::Default<xsd_duration>::cpp_type const &lhs,
+                                                                     capabilities::Default<xsd_duration>::cpp_type const &rhs) noexcept {
+    try {
+        auto l = registry::util::add_duration_to_date_time(tp, lhs);
+        auto r = registry::util::add_duration_to_date_time(tp, rhs);
+        return registry::util::compare_time_points(l, std::nullopt, r, std::nullopt);
+    } catch (...) {
+        return std::unexpected{DynamicError::OverOrUnderFlow};
+    }
+}
+
 template<>
-std::partial_ordering capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
-    static constexpr std::array<rdf4cpp::TimePoint, 4> to_compare{
-            rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1696}, std::chrono::month{9}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
-            rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1697}, std::chrono::month{2}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
-            rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1903}, std::chrono::month{3}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
-            rdf4cpp::util::construct_timepoint(YearMonthDay{Year{1903}, std::chrono::month{7}, std::chrono::day{1}}, std::chrono::milliseconds{0}),
-    };
-    auto cmp = [lhs, rhs](const rdf4cpp::TimePoint& tp) noexcept {
-        try {
-            auto l = registry::util::add_duration_to_date_time(tp, lhs);
-            auto r = registry::util::add_duration_to_date_time(tp, rhs);
-            return registry::util::compare_time_points(l, std::nullopt, r, std::nullopt);
-        } catch (...) {
-            return std::partial_ordering::unordered;
-        }
-    };
-    std::partial_ordering o = cmp(to_compare[0]);
-    for (unsigned int i = 1; i < to_compare.size(); ++i) {
-        if (o != cmp(to_compare[i]))
-            return std::partial_ordering::unordered;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    auto const o = compare_at(to_compare[0], lhs, rhs);
+    for (unsigned int i = 1; o.has_value() && i < to_compare.size(); ++i) {
+        auto const other = compare_at(to_compare[i], lhs, rhs);
+        if (!other.has_value())
+            return other;
+        if (o != other)
+            return std::partial_ordering::unordered; // the order depends on the start date
     }
     return o;
+}
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_duration>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    if (lhs.first == rhs.first || lhs.second == rhs.second) {
+        return lhs <=> rhs; // fast path: only one part differs, so it decides for each dateTime
+    }
+
+    // the first dateTime that separates lhs and rhs decides, this agrees with compare where compare gives an order
+    for (auto const &tp : to_compare) {
+        auto const res = compare_at(tp, lhs, rhs);
+        if (!res.has_value()) {
+            return std::unexpected{res.error()};
+        }
+        if (*res == std::partial_ordering::less) {
+            return std::strong_ordering::less;
+        }
+        if (*res == std::partial_ordering::greater) {
+            return std::strong_ordering::greater;
+        }
+    }
+
+    // no dateTime separates lhs and rhs, the values decide
+    return lhs <=> rhs;
 }
 
 template<>

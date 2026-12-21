@@ -12,12 +12,10 @@ struct SpecializedLiteralBackend {
     using literal_type = T;
     using id_type = identifier::LiteralID;
 
-    size_t hash;
     static constexpr identifier::LiteralType datatype = T::fixed_id;
     typename T::cpp_type value;
 
-    explicit SpecializedLiteralBackend(view_type const &view) noexcept : hash{view.hash<literal_type>()},
-                                                                         value{std::any_cast<typename T::cpp_type const &>(view.value)} {
+    explicit SpecializedLiteralBackend(view_type const &view) noexcept : value{std::any_cast<typename T::cpp_type const &>(view.value)} {
         RDF4CPP_ASSERT(view.datatype == SpecializedLiteralBackend::datatype);
     }
 
@@ -45,7 +43,7 @@ struct SpecializedLiteralBackend {
         using is_transparent = void;
 
         bool operator()(SpecializedLiteralBackend const &lhs, SpecializedLiteralBackend const &rhs) const noexcept {
-            return lhs.value == rhs.value;
+            return view_type::value_eq(lhs.value, rhs.value);
         }
 
         bool operator()(view_type const &lhs, SpecializedLiteralBackend const &rhs) const noexcept {

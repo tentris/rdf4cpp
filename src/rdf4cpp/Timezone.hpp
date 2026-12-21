@@ -107,7 +107,7 @@ struct Timezone {
     }
 
     template<typename Duration>
-    [[nodiscard]] auto to_sys(const std::chrono::local_time<Duration> &tp) const noexcept {
+    [[nodiscard]] auto to_sys(const std::chrono::local_time<Duration> &tp) const {
         return std::chrono::sys_time<std::common_type_t<Duration, std::chrono::seconds>>{(tp - offset).time_since_epoch()};
     }
 
@@ -172,7 +172,7 @@ public:
         return Year{y.value_ + d.count()};
     }
 
-    constexpr Year operator+=(std::chrono::years d) noexcept {
+    constexpr Year &operator+=(std::chrono::years d) noexcept {
         *this = *this + d;
         return *this;
     }
@@ -184,7 +184,7 @@ public:
         return std::chrono::years{a.value_ - b.value_};
     }
 
-    constexpr Year operator-=(std::chrono::years d) noexcept {
+    constexpr Year &operator-=(std::chrono::years d) noexcept {
         *this = *this - d;
         return *this;
     }

@@ -11,11 +11,9 @@ struct IRIBackend {
     using view_type = view::IRIBackendView;
     using id_type = identifier::NodeID;
 
-    size_t hash;
     dice::template_library::static_string identifier;
 
-    explicit IRIBackend(view_type const &view) noexcept : hash{view.hash()},
-                                                          identifier{view.identifier} {
+    explicit IRIBackend(view_type const &view) noexcept : identifier{view.identifier} {
     }
 
     explicit operator view_type() const noexcept {

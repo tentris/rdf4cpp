@@ -27,6 +27,11 @@ bool capabilities::Logical<xsd_float>::effective_boolean_value(cpp_type const &v
 }
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_float>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return util::xsd_float_order(lhs, rhs);
+}
+
+template<>
 std::expected<capabilities::Numeric<xsd_float>::abs_result_cpp_type, DynamicError> capabilities::Numeric<xsd_float>::abs(cpp_type const &operand) noexcept {
     return std::abs(operand);
 }
@@ -58,7 +63,8 @@ std::expected<capabilities::Default<xsd_float>::cpp_type, DynamicError> capabili
 
 template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_float>::try_into_inlined(cpp_type const &value) noexcept {
-    return util::pack<storage::identifier::LiteralID>(value);
+    // all NaNs are the same literal, so they must have the same bits
+    return util::pack<storage::identifier::LiteralID>(std::isnan(value) ? std::numeric_limits<cpp_type>::quiet_NaN() : value);
 }
 
 template<>

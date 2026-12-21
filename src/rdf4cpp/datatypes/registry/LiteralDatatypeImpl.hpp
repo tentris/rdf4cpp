@@ -156,6 +156,26 @@ struct Subtype {
 };
 
 /**
+ * The capability to be the target of a cast from another LiteralDatatype, e.g. Date -> GYear.
+ * In contrast to Promotable and Subtype there is no implicit conversion, so the two datatypes do not compare.
+ */
+template<util::ConstexprString type_iri>
+struct CastableFrom {
+    using cpp_type = typename DatatypeMapping<type_iri>::cpp_datatype;
+
+    using cast_source = typename DatatypeCastSourceMapping<type_iri>::cast_source;
+    using cast_source_cpp_type = typename DatatypeMapping<cast_source::identifier>::cpp_datatype;
+
+    /**
+     * @return value as this datatype, or an error if value has no representation in this datatype
+     */
+    inline static std::expected<cpp_type, DynamicError> cast_from(cast_source_cpp_type const &) noexcept {
+        static_assert(detail::always_false_v<cpp_type>, "'cast_from' is not implemented for this type!");
+        return std::unexpected(DynamicError::Unsupported);  // supress warnings in gcc, because it cannot properly detect that this is unreachable
+    }
+};
+
+/**
  * The capability to be used in numeric operations.
  */
 template<util::ConstexprString type_iri>
@@ -401,7 +421,36 @@ template<util::ConstexprString type_iri>
 struct Comparable {
     using cpp_type = typename DatatypeMapping<type_iri>::cpp_datatype;
 
-    inline static std::partial_ordering compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    /**
+     * @return the ordering of lhs and rhs, unordered if they have no order (e.g. NaN),
+     *      or an error if the comparison failed (e.g. an overflow)
+     * @note DynamicError::Unsupported means that no operator applies to lhs and rhs, do not return it for a failure
+     */
+    static std::expected<std::partial_ordering, DynamicError> compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+        return lhs <=> rhs;
+    }
+
+    /**
+     * The total order of the values for SPARQL orderings (ORDER BY)
+     *
+     * @return the ordering of lhs and rhs, it must agree with compare where compare gives less or greater.
+     *      equal means that lhs and rhs are the same value, so the same literal
+     * @note define this for a datatype whose compare gives unordered, or equivalent for two different values (e.g. 0.0 and -0.0)
+     * @note the default is <=> of cpp_type, it exists only if that is a total order (std::strong_ordering).
+     *      A datatype with its own compare must define this if <=> of its cpp_type is not the order of that compare
+     * @note an error breaks the total order: Literal::order then orders these two literals by datatype and lexical form,
+     *      which can give a cycle with the value order of other literals
+     */
+    static std::expected<std::strong_ordering, DynamicError> order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+        static_assert(requires { { lhs <=> rhs } -> std::same_as<std::strong_ordering>; },
+                      "'order' is not implemented for this type! The default needs a cpp_type whose <=> gives std::strong_ordering");
+
+        // order must agree with compare where compare gives less or greater
+        RDF4CPP_DEBUG_ASSERT([&] {
+            auto const res = compare(lhs, rhs);
+            return !res.has_value() || (*res != std::partial_ordering::less && *res != std::partial_ordering::greater) || *res == (lhs <=> rhs);
+        }());
+
         return lhs <=> rhs;
     }
 };

@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.4.2 - 2026-12-21
+
+- fix: add chore PR type ([#579](https://github.com/tentris/rdf4cpp/pull/579))
+- fix: various issues ([#578](https://github.com/tentris/rdf4cpp/pull/578))
+- fix: total order of ORDER BY  ([#580](https://github.com/tentris/rdf4cpp/pull/580))
+- chore: update dependency kitware/cmake to v4.5.1 ([#577](https://github.com/tentris/rdf4cpp/pull/577))
+
 ## v0.4.1 - 2026-12-09
 
 - fix: dangling bnode scopes ([#542](https://github.com/tentris/rdf4cpp/pull/542))

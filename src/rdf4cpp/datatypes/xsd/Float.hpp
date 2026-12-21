@@ -32,6 +32,9 @@ template<>
 bool capabilities::Logical<xsd_float>::effective_boolean_value(cpp_type const &value) noexcept;
 
 template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_float>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
 std::expected<capabilities::Numeric<xsd_float>::abs_result_cpp_type, DynamicError> capabilities::Numeric<xsd_float>::abs(cpp_type const &operand) noexcept;
 
 template<>

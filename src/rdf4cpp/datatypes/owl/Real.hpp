@@ -26,7 +26,10 @@ template<>
 bool capabilities::Logical<owl_real>::effective_boolean_value(cpp_type const &value) noexcept;
 
 template<>
-std::partial_ordering capabilities::Comparable<owl_real>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<owl_real>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<owl_real>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
 std::expected<capabilities::Numeric<owl_real>::abs_result_cpp_type, DynamicError> capabilities::Numeric<owl_real>::abs(cpp_type const &operand) noexcept;

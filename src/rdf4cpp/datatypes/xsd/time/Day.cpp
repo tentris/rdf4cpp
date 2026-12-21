@@ -37,11 +37,16 @@ bool capabilities::Default<xsd_gDay>::serialize_canonical_string(cpp_type const 
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_gDay>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gDay>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     auto day_to_tp = [](std::chrono::day d) noexcept -> rdf4cpp::TimePoint {
         return rdf4cpp::util::construct_timepoint(YearMonthDay{rdf4cpp::util::time_point_replacement_date.year(), rdf4cpp::util::time_point_replacement_date.month(), d}, rdf4cpp::util::time_point_replacement_time_of_day);
     };
     return registry::util::compare_time_points(day_to_tp(lhs.first), lhs.second, day_to_tp(rhs.first), rhs.second);
+}
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gDay>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
 }
 
 using IHelp = registry::util::InliningHelper<uint8_t>;
@@ -62,14 +67,7 @@ capabilities::Inlineable<xsd_gDay>::cpp_type capabilities::Inlineable<xsd_gDay>:
 }
 
 template<>
-template<>
-capabilities::Promotable<xsd_gDay>::promoted_cpp_type<0> capabilities::Promotable<xsd_gDay>::promote<0>(cpp_type const &value) noexcept {
-    return std::make_pair(YearMonthDay{rdf4cpp::util::time_point_replacement_date.year(), rdf4cpp::util::time_point_replacement_date.month(), value.first}, value.second);
-}
-
-template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gDay>::cpp_type, DynamicError> capabilities::Promotable<xsd_gDay>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
+std::expected<capabilities::CastableFrom<xsd_gDay>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gDay>::cast_from(cast_source_cpp_type const &value) noexcept {
     return std::make_pair(value.first.day(), value.second);
 }
 #endif
@@ -78,6 +76,6 @@ template struct LiteralDatatypeImpl<xsd_gDay,
                                     capabilities::Comparable,
                                     capabilities::FixedId,
                                     capabilities::Inlineable,
-                                    capabilities::Promotable>;
+                                    capabilities::CastableFrom>;
 
 }  // namespace rdf4cpp::datatypes::registry

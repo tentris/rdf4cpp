@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -43,9 +44,8 @@ Literal make_typed_literal(std::string_view lexical_form, std::string_view datat
 
 /**
  * Two literals of the same datatype whose *values* compare equivalent but which are
- * distinct terms (distinct backend handles). These are exactly the pairs that reach the
- * `equivalent` branch of Literal::compare_impl and therefore depend on the alternative
- * (lexical form) ordering being populated.
+ * distinct terms (distinct backend handles). Literal::order must separate them, with the
+ * order function of the datatype or with the alternative (lexical form) ordering.
  */
 struct EquivalentPair {
     char const *datatype;
@@ -56,8 +56,8 @@ struct EquivalentPair {
 /**
  * Every same-datatype, distinct-term, value-equivalent pair rdf4cpp can construct.
  * Signed zeros for the floating point types, and timezone variants for every
- * timezone-carrying temporal type. The expected order is the ordering of the
- * canonical lexical forms, which is what Literal::order falls back to.
+ * timezone-carrying temporal type. The order function of the datatype gives the expected
+ * order. For these pairs, the canonical lexical forms have the same order.
  */
 constexpr EquivalentPair equivalent_pairs[] = {
         // floating point signed zeros: canonical forms are "-0E0" and "0.0E0", and '-' < '0'
@@ -171,7 +171,7 @@ std::vector<Node> make_unique_nodes_from_dt_groups() {
 TEST_SUITE("literal ordering") {
 
     TEST_CASE("value-equivalent distinct terms are separated by Literal::order") {
-        // Literal::compare_impl computes the alternative (lexical form) ordering when value comparison is `equivalent`
+        // the order function of the datatype gives `equal` only for the same value, so it separates these terms
         for (auto const &pair : equivalent_pairs) {
             CAPTURE(std::string_view{pair.datatype});
             CAPTURE(std::string_view{pair.smaller});
@@ -253,7 +253,7 @@ TEST_SUITE("literal ordering") {
             Literal const one = make_typed_literal("1.0", "double");
 
             REQUIRE(nan.compare(one) == std::partial_ordering::unordered);
-            // canonical forms "NaN" and "1.0E0": 'N' > '1'
+            // the order function of the datatype puts NaN after all numbers
             CHECK(nan.order(one) == std::strong_ordering::greater);
             CHECK(one.order(nan) == std::strong_ordering::less);
             CHECK_FALSE(nan.order_eq(one));
@@ -373,6 +373,101 @@ TEST_SUITE("literal ordering") {
                 }
             }
         }
+    }
+
+    TEST_CASE("Node::order (ORDER BY) is a strict total order across datatypes") {
+        auto nodes = make_unique_nodes_from_dt_groups();
+
+        // triples that were a cycle: a datatype between two that compare (gYear, integer, dateTime),
+        // two datatypes that compare with a third but not with each other (date, time, dateTime),
+        // and values without an order (NaN, durations)
+        for (auto const &[lexical_form, datatype] : std::initializer_list<std::pair<char const *, char const *>>{
+                     {"2000", "gYear"}, {"2000Z", "gYear"}, {"5", "integer"}, {"1999-01-01T00:00:00", "dateTime"}, {"2000-01-01T00:00:00", "dateTime"},
+                     {"2000-01-01", "date"}, {"1960-01-01", "date"}, {"12:00:00", "time"}, {"1965-01-01T00:00:00", "dateTime"},
+                     {"b", "string"}, {"true", "boolean"}, {"a", "anyURI"},
+                     {"NaN", "double"}, {"10.0", "double"}, {"NaN", "float"},
+                     {"P99D", "duration"}, {"P100D", "duration"}, {"P3M9D", "duration"},
+                     {"P30D", "dayTimeDuration"}, {"P1M", "yearMonthDuration"}, {"P1M1D", "duration"}}) {
+            nodes.emplace_back(make_typed_literal(lexical_form, datatype));
+        }
+        nodes = nodes_dedup(std::move(nodes));
+
+        // less: -1, equivalent: 0, greater: +1
+        std::vector<std::vector<int>> sign(nodes.size(), std::vector<int>(nodes.size()));
+        for (size_t lhs = 0; lhs < nodes.size(); ++lhs) {
+            for (size_t rhs = 0; rhs < nodes.size(); ++rhs) {
+                auto const ordering = nodes[lhs].order(nodes[rhs]);
+                sign[lhs][rhs] = (ordering > 0) - (ordering < 0);
+            }
+        }
+
+        auto const to_string = [&](size_t const ix) {
+            return (std::ostringstream{} << nodes[ix]).str();
+        };
+
+        std::string first_failure;
+        size_t failures = 0;
+        auto const fail = [&](std::string failure) {
+            if (failures++ == 0) {
+                first_failure = std::move(failure);
+            }
+        };
+
+        for (size_t a = 0; a < nodes.size(); ++a) {
+            for (size_t b = 0; b < nodes.size(); ++b) {
+                if (sign[a][b] != -sign[b][a]) {
+                    fail("not antisymmetric: " + to_string(a) + ", " + to_string(b));
+                }
+                if ((sign[a][b] == 0) != (a == b)) {
+                    fail("equivalent but not the same term: " + to_string(a) + ", " + to_string(b));
+                }
+
+                for (size_t c = 0; sign[a][b] < 0 && c < nodes.size(); ++c) {
+                    if (sign[b][c] < 0 && sign[a][c] >= 0) {
+                        fail("not transitive: " + to_string(a) + " < " + to_string(b) + " < " + to_string(c));
+                    }
+                }
+            }
+        }
+
+        CAPTURE(first_failure);
+        CHECK(failures == 0);
+    }
+
+    TEST_CASE("the datatypes of one order group have a common type") {
+        using datatypes::registry::DatatypeRegistry;
+        using namespace datatypes;
+
+        // the values of two datatypes have an order only inside a group, so each pair of a group needs a value comparison
+        for (auto const &lhs : DatatypeRegistry::registered_datatypes()) {
+            for (auto const &rhs : DatatypeRegistry::registered_datatypes()) {
+                // an empty IRI is a placeholder for a fixed id that is not registered
+                if (lhs.datatype_iri.empty() || rhs.datatype_iri.empty()) {
+                    continue;
+                }
+
+                CAPTURE(lhs.datatype_iri);
+                CAPTURE(rhs.datatype_iri);
+                CHECK((lhs.order_group() == rhs.order_group()) == DatatypeRegistry::get_common_type_conversion(lhs.conversion_table, rhs.conversion_table).has_value());
+            }
+        }
+
+        auto const group_of = [](datatypes::registry::DatatypeIDView const datatype) {
+            return DatatypeRegistry::get_entry(datatype)->order_group();
+        };
+
+        // subtypes and promotions share the group of their end type
+        CHECK(group_of(xsd::UnsignedByte::datatype_id) == xsd::Double::datatype_id);
+        CHECK(group_of(xsd::Float::datatype_id) == xsd::Double::datatype_id);
+        CHECK(group_of(xsd::DayTimeDuration::datatype_id) == xsd::Duration::datatype_id);
+        CHECK(group_of(xsd::DateTimeStamp::datatype_id) == xsd::DateTime::datatype_id);
+        CHECK(group_of(xsd::Date::datatype_id) == xsd::DateTime::datatype_id);
+        CHECK(group_of(xsd::AnyURI::datatype_id) == xsd::String::datatype_id);
+
+        // a cast-only source gives no group: xsd:time and the g types do not compare with xsd:date and xsd:dateTime
+        CHECK(group_of(xsd::Time::datatype_id) == xsd::Time::datatype_id);
+        CHECK(group_of(xsd::GYear::datatype_id) == xsd::GYear::datatype_id);
+        CHECK(group_of(xsd::GMonthDay::datatype_id) == xsd::GMonthDay::datatype_id);
     }
 
     TEST_CASE("order (ORDER BY) agrees with compare (FILTER) when the values are ordered") {

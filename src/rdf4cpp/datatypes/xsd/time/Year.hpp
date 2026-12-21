@@ -17,8 +17,8 @@ struct DatatypeMapping<xsd_gYear> {
     using cpp_datatype = std::pair<rdf4cpp::Year, rdf4cpp::OptionalTimezone>;
 };
 template<>
-struct DatatypePromotionMapping<xsd_gYear> {
-    using promoted = xsd::Date;
+struct DatatypeCastSourceMapping<xsd_gYear> {
+    using cast_source = xsd::Date;
 };
 
 
@@ -31,7 +31,10 @@ bool capabilities::Default<xsd_gYear>::serialize_canonical_string(cpp_type const
 
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_gYear>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gYear>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gYear>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
 std::optional<storage::identifier::LiteralID> capabilities::Inlineable<xsd_gYear>::try_into_inlined(cpp_type const &value) noexcept;
@@ -40,19 +43,14 @@ template<>
 capabilities::Inlineable<xsd_gYear>::cpp_type capabilities::Inlineable<xsd_gYear>::from_inlined(storage::identifier::LiteralID inlined) noexcept;
 
 template<>
-template<>
-capabilities::Promotable<xsd_gYear>::promoted_cpp_type<0> capabilities::Promotable<xsd_gYear>::promote<0>(cpp_type const &value) noexcept;
-
-template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gYear>::cpp_type, DynamicError> capabilities::Promotable<xsd_gYear>::demote<0>(promoted_cpp_type<0> const &value) noexcept;
+std::expected<capabilities::CastableFrom<xsd_gYear>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gYear>::cast_from(cast_source_cpp_type const &value) noexcept;
 #endif
 
 extern template struct LiteralDatatypeImpl<xsd_gYear,
                                            capabilities::Comparable,
                                            capabilities::FixedId,
                                            capabilities::Inlineable,
-                                           capabilities::Promotable>;
+                                           capabilities::CastableFrom>;
 
 }
 
@@ -62,7 +60,7 @@ struct GYear : registry::LiteralDatatypeImpl<registry::xsd_gYear,
                                              registry::capabilities::Comparable,
                                              registry::capabilities::FixedId,
                                              registry::capabilities::Inlineable,
-                                             registry::capabilities::Promotable> {};
+                                             registry::capabilities::CastableFrom> {};
 
 }  // namespace rdf4cpp::datatypes::xsd
 

@@ -40,7 +40,10 @@ template<>
 capabilities::Inlineable<xsd_duration>::cpp_type capabilities::Inlineable<xsd_duration>::from_inlined(storage::identifier::LiteralID inlined) noexcept;
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_duration>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_duration>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
 std::expected<capabilities::Duration<xsd_duration>::cpp_type, DynamicError>

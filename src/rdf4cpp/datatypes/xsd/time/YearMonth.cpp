@@ -60,7 +60,7 @@ capabilities::Inlineable<xsd_gYearMonth>::cpp_type capabilities::Inlineable<xsd_
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_gYearMonth>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_gYearMonth>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     auto ym_to_tp = [](YearMonth const & t) -> rdf4cpp::TimePoint {
         return rdf4cpp::util::construct_timepoint(YearMonthDay{t.year(), t.month(), std::chrono::last}, rdf4cpp::util::time_point_replacement_time_of_day);
     };
@@ -68,14 +68,12 @@ std::partial_ordering capabilities::Comparable<xsd_gYearMonth>::compare(cpp_type
 }
 
 template<>
-template<>
-capabilities::Promotable<xsd_gYearMonth>::promoted_cpp_type<0> capabilities::Promotable<xsd_gYearMonth>::promote<0>(cpp_type const &value) noexcept {
-    return std::make_pair(YearMonthDay{value.first.year(), value.first.month(), std::chrono::last}, value.second);
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_gYearMonth>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
 }
 
 template<>
-template<>
-std::expected<capabilities::Promotable<xsd_gYearMonth>::cpp_type, DynamicError> capabilities::Promotable<xsd_gYearMonth>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
+std::expected<capabilities::CastableFrom<xsd_gYearMonth>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_gYearMonth>::cast_from(cast_source_cpp_type const &value) noexcept {
     return std::make_pair(YearMonth{value.first.year(), value.first.month()}, value.second);
 }
 #endif
@@ -84,5 +82,5 @@ template struct LiteralDatatypeImpl<xsd_gYearMonth,
                                     capabilities::Comparable,
                                     capabilities::FixedId,
                                     capabilities::Inlineable,
-                                    capabilities::Promotable>;
+                                    capabilities::CastableFrom>;
 }  // namespace rdf4cpp::datatypes::registry

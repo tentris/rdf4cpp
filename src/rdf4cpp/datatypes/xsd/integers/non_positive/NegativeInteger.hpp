@@ -38,7 +38,7 @@ template<>
 bool capabilities::Logical<xsd_negative_integer>::effective_boolean_value(cpp_type const &) noexcept;
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_negative_integer>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_negative_integer>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
 template<>

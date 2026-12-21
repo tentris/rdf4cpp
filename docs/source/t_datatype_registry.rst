@@ -73,7 +73,7 @@ using :func:`rdf4cpp::Literal::value`. The functions and mappings that need to b
 
 - :struct:`rdf4cpp::datatypes::registry::capabilities::Numeric` / :concept:`rdf4cpp::datatypes::NumericLiteralDatatype`: allows Literals to be used as numbers. For example, the datatypes that implement this capability enable Literals containing values of these datatypes to be added using the addition operator (`operator+`).
 - :struct:`rdf4cpp::datatypes::registry::capabilities::Logical` / :concept:`rdf4cpp::datatypes::LogicalLiteralDatatype`: associates Literals with an effective boolean value (`Literal::ebv`) and allows their values to participate in boolean operations (e.g., `operator&&`).
-- :struct:`rdf4cpp::datatypes::registry::capabilities::Comparable` / :concept:`rdf4cpp::datatypes::ComparableLiteralDatatype`: enables Literals to participate in comparison operations (`operator<=>`). For the comparisons, the semantics of the underlying value are used.
+- :struct:`rdf4cpp::datatypes::registry::capabilities::Comparable` / :concept:`rdf4cpp::datatypes::ComparableLiteralDatatype`: enables Literals to participate in comparison operations (`operator<=>`). For the comparisons, the semantics of the underlying value are used. A comparable datatype has two functions: `compare` for the comparison operators and `order` for the total order of `ORDER BY`. `order` has a default only if `operator<=>` of the C++ type gives `std::strong_ordering`, all other datatypes must define it. A datatype with its own `compare` must also define `order` if `operator<=>` of the C++ type is not the order of that `compare`.
 
 Logical capability example
 ++++++++++++++++++++++++++
@@ -170,6 +170,20 @@ horizontal connections (arrows) represent promotion relationships.
 To construct these hierarchies at compiletime, two specializations can be provided.
 Only provide the specialization for the needed relationship, i.e.
 `xsd:int` would not define a promotion mapping, as it is not directly promotable.
+
+Two datatypes of one hierarchy convert implicitly to a common type, so their values compare with each other
+and are on one line in the order of `ORDER BY`. The datatype at the end of a hierarchy (most super, then most promoted)
+is the group of all its datatypes. The values of two datatypes in different groups do not compare.
+For this, a datatype and the datatype it is promotable to must have the same group, the registration checks this at compile time.
+
+Cast-only relationships
++++++++++++++++++++++++
+
+Some datatypes can be cast to another datatype but must not compare with it.
+For example, `xsd:date` can be cast to `xsd:gYear`, but a comparison of a date with a year has no meaning.
+For this case the target datatype implements the capability :struct:`rdf4cpp::datatypes::registry::capabilities::CastableFrom`
+and names its source datatype in a specialization of `DatatypeCastSourceMapping`.
+The two datatypes are then not in one hierarchy: the cast from the source to the target works, and nothing else connects them.
 
 Impl numericity vs Stub numericity
 ++++++++++++++++++++++++++++++++++

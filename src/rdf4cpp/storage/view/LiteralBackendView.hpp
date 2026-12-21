@@ -1,12 +1,15 @@
 #ifndef RDF4CPP_LITERALBACKENDHANDLE_HPP
 #define RDF4CPP_LITERALBACKENDHANDLE_HPP
 
+#include <rdf4cpp/Assert.hpp>
 #include <rdf4cpp/storage/identifier/NodeBackendID.hpp>
 
 #include <dice/hash.hpp>
 #include <dice/template-library/overloaded.hpp>
 
 #include <any>
+#include <cmath>
+#include <limits>
 #include <string_view>
 
 namespace rdf4cpp::storage::view {
@@ -25,14 +28,41 @@ struct ValueLiteralBackendView {
     identifier::LiteralType datatype;
     std::any value;
 
+    // the same rules as hash: all NaNs are one value, 0.0 and -0.0 are two values
+    template<typename T>
+    [[nodiscard]] static bool value_eq(T const &lhs, T const &rhs) noexcept {
+        using nl = std::numeric_limits<T>;
+        if constexpr (nl::has_quiet_NaN || nl::has_signaling_NaN) {
+            using std::isnan, std::signbit;
+            return isnan(lhs) ? isnan(rhs) : (lhs == rhs && signbit(lhs) == signbit(rhs));
+        } else {
+            return lhs == rhs;
+        }
+    }
+
     template<datatypes::FixedIdLiteralDatatype Contained>
     [[nodiscard]] bool eq(typename Contained::cpp_type const &other) const noexcept {
-        return *std::any_cast<typename Contained::cpp_type>(&value) == other;
+        RDF4CPP_ASSERT(Contained::fixed_id == datatype);
+        return value_eq(std::any_cast<typename Contained::cpp_type const &>(value), other);
     }
 
     template<datatypes::FixedIdLiteralDatatype Contained>
     [[nodiscard]] size_t hash() const noexcept {
-        return dice::hash::dice_hash_templates<::dice::hash::Policies::wyhash>::dice_hash(*std::any_cast<typename Contained::cpp_type>(&value));
+        RDF4CPP_ASSERT(Contained::fixed_id == datatype);
+        auto const &self_val = std::any_cast<typename Contained::cpp_type const &>(value);
+
+        using nl = std::numeric_limits<typename Contained::cpp_type>;
+        using hasher = dice::hash::dice_hash_templates<::dice::hash::Policies::wyhash>;
+
+        if constexpr (nl::has_quiet_NaN || nl::has_signaling_NaN) {
+            using std::isnan;
+            if (isnan(self_val)) {
+                // eq treats all NaNs as equal, so they must have the same hash (use canonical nan repr)
+                return hasher::dice_hash(nl::quiet_NaN());
+            }
+        }
+
+        return hasher::dice_hash(self_val);
     }
 };
 

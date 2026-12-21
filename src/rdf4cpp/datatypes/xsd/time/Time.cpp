@@ -69,35 +69,39 @@ capabilities::Inlineable<xsd_time>::cpp_type capabilities::Inlineable<xsd_time>:
 }
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_time>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_time>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept {
     return registry::util::compare_time_points(rdf4cpp::util::construct_timepoint(rdf4cpp::util::time_point_replacement_date, lhs.first), lhs.second,
                                                rdf4cpp::util::construct_timepoint(rdf4cpp::util::time_point_replacement_date, rhs.first), rhs.second);
 }
 
 template<>
-template<>
-capabilities::Promotable<xsd_time>::promoted_cpp_type<0> capabilities::Promotable<xsd_time>::promote<0>(cpp_type const &value) noexcept {
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_time>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept {
+    return registry::util::order_time_points(compare(lhs, rhs), lhs.second, rhs.second);
+}
+
+// the time on the replacement date, to calculate with a time as with a dateTime
+static xsd::DateTime::cpp_type to_date_time(capabilities::Default<xsd_time>::cpp_type const &value) noexcept {
     return std::make_pair(rdf4cpp::util::construct_timepoint(rdf4cpp::util::time_point_replacement_date, value.first), value.second);
 }
 
 template<>
-template<>
-std::expected<capabilities::Promotable<xsd_time>::cpp_type, DynamicError> capabilities::Promotable<xsd_time>::demote<0>(promoted_cpp_type<0> const &value) noexcept {
-    return std::make_pair(std::chrono::duration_cast<std::chrono::nanoseconds>(value.first - std::chrono::floor<std::chrono::days>(value.first)), value.second);
+std::expected<capabilities::CastableFrom<xsd_time>::cpp_type, DynamicError> capabilities::CastableFrom<xsd_time>::cast_from(cast_source_cpp_type const &value) noexcept {
+    // not floor<std::chrono::days>, its day count overflows for large years
+    return std::make_pair(std::chrono::duration_cast<std::chrono::nanoseconds>(value.first - std::chrono::floor<std::chrono::duration<DurationNano::rep, std::chrono::days::period>>(value.first)), value.second);
 }
 
 template<>
 std::expected<capabilities::Timepoint<xsd_time>::timepoint_sub_result_cpp_type, DynamicError>
 capabilities::Timepoint<xsd_time>::timepoint_sub(cpp_type const &lhs, cpp_type const &rhs) noexcept {
-    auto const super_lhs = Promotable<xsd_time>::promote(lhs);
-    auto const super_rhs = Promotable<xsd_time>::promote(rhs);
+    auto const super_lhs = to_date_time(lhs);
+    auto const super_rhs = to_date_time(rhs);
     return util::timepoint_sub(super_lhs, super_rhs);
 }
 
 template<>
 std::expected<capabilities::Timepoint<xsd_time>::cpp_type, DynamicError>
 capabilities::Timepoint<xsd_time>::timepoint_duration_add(cpp_type const &tp, timepoint_duration_operand_cpp_type const &dur) noexcept {
-    auto const super_tp = Promotable<xsd_time>::promote(tp);
+    auto const super_tp = to_date_time(tp);
     auto const super_dur = Subtype<timepoint_duration_operand_type::identifier>::into_supertype(dur);
 
     auto ret_tp = util::add_duration_to_date_time(super_tp.first, super_dur);
@@ -109,7 +113,7 @@ capabilities::Timepoint<xsd_time>::timepoint_duration_add(cpp_type const &tp, ti
 template<>
 std::expected<capabilities::Timepoint<xsd_time>::cpp_type, DynamicError>
 capabilities::Timepoint<xsd_time>::timepoint_duration_sub(cpp_type const &tp, timepoint_duration_operand_cpp_type const &dur) noexcept {
-    auto const super_tp = Promotable<xsd_time>::promote(tp);
+    auto const super_tp = to_date_time(tp);
     auto const super_dur = Subtype<timepoint_duration_operand_type::identifier>::into_supertype(dur);
 
     auto ret_tp = util::add_duration_to_date_time(super_tp.first, std::make_pair(-super_dur.first, -super_dur.second));
@@ -125,5 +129,5 @@ template struct LiteralDatatypeImpl<xsd_time,
                                     capabilities::Comparable,
                                     capabilities::FixedId,
                                     capabilities::Inlineable,
-                                    capabilities::Promotable>;
+                                    capabilities::CastableFrom>;
 }  // namespace rdf4cpp::datatypes::registry

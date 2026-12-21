@@ -43,7 +43,10 @@ template<>
 capabilities::Inlineable<xsd_dateTimeStamp>::cpp_type capabilities::Inlineable<xsd_dateTimeStamp>::from_inlined(storage::identifier::LiteralID inlined) noexcept;
 
 template<>
-std::partial_ordering capabilities::Comparable<xsd_dateTimeStamp>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+std::expected<std::partial_ordering, DynamicError> capabilities::Comparable<xsd_dateTimeStamp>::compare(cpp_type const &lhs, cpp_type const &rhs) noexcept;
+
+template<>
+std::expected<std::strong_ordering, DynamicError> capabilities::Comparable<xsd_dateTimeStamp>::order(cpp_type const &lhs, cpp_type const &rhs) noexcept;
 
 template<>
 template<>
