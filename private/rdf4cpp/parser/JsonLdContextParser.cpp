@@ -196,6 +196,10 @@ namespace rdf4cpp::parser::json_ld {
 
                     import_parser = simdjson::ondemand::parser{};
                     import_doc = simdjson::ondemand::document{};
+                    if (import_parser->allocate(resolved->data.size() * BufferSizeMult) != simdjson::SUCCESS) {
+                        result = std::unexpected{make_error(ParsingError::Type::BadSyntax, "failed to allocate parser")};
+                        return true;
+                    }
                     if (import_parser->iterate(resolved->data).get(*import_doc) != simdjson::SUCCESS) {
                         result = std::unexpected{make_error(ParsingError::Type::RemoteContext, "loading remote context failed")};
                         return true;
@@ -260,14 +264,15 @@ namespace rdf4cpp::parser::json_ld {
                                 return key == v;
                             })) {
                             continue;
-                            }
-                        auto i = std::ranges::find_if(result->terms, [&](auto const &t) {
-                            return t.key == key;
-                        });
-                        if (i == result->terms.end()) {
-                            result->terms.emplace_back(key);
+                        }
+                        auto i = result->try_find_term_for_parse(key);
+                        if (i == nullptr) {
+                            result->emplace_term(key);
                         } else if (i->parse_state != ParseState::NotStarted) {
-                            previous_terms.emplace_back(std::move(*i));
+                            if (!i->ignored) {
+                                previous_terms.emplace_back(std::move(*i));
+                                std::ranges::sort(previous_terms, {}, &TermDefinition::key);
+                            }
                             *i = TermDefinition{key};
                         }
                     }
@@ -289,6 +294,8 @@ namespace rdf4cpp::parser::json_ld {
                     if (!v.has_value()) {
                         result->vocab = std::nullopt;
                     } else {
+                        // according to the spec, iri_expansion is not supposed to access locally defined terms, but https://json-ld.org/playground/ does.
+                        // we match it here.
                         params::ParseContextIRIExpansionParams p_ctx{
                             .active_context = *result,
                             .local_context = o,
@@ -385,7 +392,7 @@ namespace rdf4cpp::parser::json_ld {
         auto handle_null = [&]() -> std::expected<Context, error_type> {
             if (!p.override_protected) {
                 for (auto const &t : p.active_context.terms) {
-                    if (t.is_protected) {
+                    if (t.is_protected && !t.ignored) {
                         result = std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid context nullification")};
                         return result;
                     }
@@ -462,7 +469,11 @@ namespace rdf4cpp::parser::json_ld {
             // an invalid @propagate value is reported by handle_ctx below
 
             handle_ctx(o);  // 4
-        } else if (local_context.is_scalar() && local_context.is_null()) { // 5.1
+        } else if (local_context.is_scalar() && local_context.type() == simdjson::ondemand::json_type::null) { // 5.1
+            if (!local_context.is_null().has_value()) {
+                result = std::unexpected{make_error(ParsingError::Type::BadSyntax,"invalid context (broken atom)")};
+                return result;
+            }
             result = handle_null();
             return result;
         } else if (local_context.type() == simdjson::ondemand::json_type::string) {  // 5.2
@@ -481,7 +492,10 @@ namespace rdf4cpp::parser::json_ld {
                 switch (v.type()) {
                     case simdjson::ondemand::json_type::null:  // 5.1
                     {
-                        v.is_null();
+                        if (!v.is_null().has_value()) {
+                            result = std::unexpected{make_error(ParsingError::Type::BadSyntax, "invalid context nullification (broken null)")};
+                            return result;
+                        }
                         result = handle_null();
                         if (!result.has_value()) {
                             return result;
@@ -552,6 +566,22 @@ namespace rdf4cpp::parser::json_ld {
         return result;
     }
 
+    std::optional<ContextParser::error_type> ContextParser::json_validation_result_to_error(simdjson::error_code const ec, ParsingError::Type const type, std::string_view const message) {
+        if (ec == simdjson::SUCCESS) {
+            return std::nullopt;
+        }
+        if (ec == simdjson::DEPTH_ERROR) {
+            // only our stack limiter returns DEPTH_ERROR
+            return make_error(ParsingError::Type::LimitExceeded, "stack limit");
+        }
+        return make_error(type, std::format("{} {}", message, simdjson::error_message(ec)));
+    }
+
+    std::optional<ContextParser::error_type> ContextParser::finish_object(simdjson::ondemand::object &ob) {
+        ob.reset();
+        return json_validation_result_to_error(validate_json(ob));
+    }
+
     std::optional<ContextParser::error_type> ContextParser::parse_context_term(params::ParseContextTermParams p) {
         std::optional<error_type> res;
 
@@ -588,10 +618,9 @@ namespace rdf4cpp::parser::json_ld {
         // 6 (out of order, because type gets handled differently)
         TermDefinition const *previous_definition = nullptr;
         {
-            auto i = std::ranges::find_if(p.previous_terms, [&](TermDefinition const &t) {
-                return t.key == p.term.key;
-            });
-            if (i != p.previous_terms.end()) {
+            // previous_terms is sorted by key at the end of 5.12
+            auto i = std::ranges::lower_bound(p.previous_terms, p.term.key, {}, &TermDefinition::key);
+            if (i != p.previous_terms.end() && i->key == p.term.key) {
                 previous_definition = &*i;
             }
         }
@@ -720,7 +749,12 @@ namespace rdf4cpp::parser::json_ld {
 
         bool skip_object = false;
         // 7
-        if (value.is_null()) {
+        auto val_null = value.is_null();
+        if (!val_null.has_value()) {
+            res = make_error(ParsingError::Type::BadSyntax, "invalid term definition (broken atom)");
+            return res;
+        }
+        if (*val_null) {
             p.term.is_protected = p.is_protected;
             res = handle_id(std::nullopt);
             if (res.has_value()) {
@@ -734,7 +768,7 @@ namespace rdf4cpp::parser::json_ld {
             p.term.is_simple = true;
             p.term.is_protected = p.is_protected;
             res = handle_id(static_cast<std::string_view>(value));
-            if (res.has_value()) {
+            if (res.has_value() || p.term.ignored) {
                 return res;
             }
             skip_object = true;
@@ -821,10 +855,10 @@ namespace rdf4cpp::parser::json_ld {
                     }
 
                     if (looks_like_keyword(v) && !is_keyword(v)) {
-                        // 13.4, a value with the form of a keyword leaves the term without a definition
+                        // 13.4, a value with the form of a keyword leaves the term without a definition.
+                        // defined is not set to true, so another visit of the term is a cyclic IRI mapping (1)
                         p.term.ignored = true;
-                        p.term.parse_state = ParseState::Done;
-                        res = std::nullopt;
+                        res = finish_object(ob);
                         return res;
                     }
 
@@ -856,7 +890,12 @@ namespace rdf4cpp::parser::json_ld {
                             res = make_error(ParsingError::Type::BadSyntax, "invalid reverse property");
                             return res;
                         }
-                        if (v_cont.is_null()) {
+                        auto v_cont_null = v_cont.is_null();
+                        if (!v_cont_null.has_value()) {
+                            res = make_error(ParsingError::Type::BadSyntax, "invalid reverse property (broken atom)");
+                            return res;
+                        }
+                        if (*v_cont_null) {
                             p.term.container_mapping = ContainerMapping::None;
                         } else {
                             std::string_view cont;
@@ -876,7 +915,7 @@ namespace rdf4cpp::parser::json_ld {
                     // does not apply to it
                     p.term.is_reverse_property = true;
                     p.term.parse_state = ParseState::Done;
-                    res = std::nullopt;
+                    res = finish_object(ob);
                     return res;
                 }
             }
@@ -891,12 +930,17 @@ namespace rdf4cpp::parser::json_ld {
                     if (res.has_value()) {
                         return res;
                     }
+                    if (p.term.ignored) {
+                        // 14.2.2 returns for an ignored term, so steps 19 to 27 do not check the other entries
+                        res = finish_object(ob);
+                        return res;
+                    }
                 } else {
                     {  // 15
                         auto const colon_pos = std::string_view(p.term.key).substr(1).find(':');
                         if (colon_pos != std::string_view::npos) {
                             auto prefix = std::string_view(p.term.key).substr(0, colon_pos + 1);
-                            auto other_term = p.active_context.try_find_term(prefix);
+                            auto* other_term = p.active_context.try_find_term(prefix);
                             if (other_term != nullptr) {
                                 res = parse_context_term({
                                     .local_context = p.local_context,
@@ -913,6 +957,11 @@ namespace rdf4cpp::parser::json_ld {
                                 if (res.has_value()) {
                                     return res;
                                 }
+                                if (other_term->ignored) {
+                                    other_term = nullptr;
+                                }
+                            }
+                            if (other_term != nullptr) {
                                 p.term.iri_mapping = other_term->iri_mapping;
                                 p.term.iri_mapping.data.append(std::string_view(p.term.key).substr(colon_pos + 2));
                             } else {
@@ -1163,6 +1212,18 @@ namespace rdf4cpp::parser::json_ld {
                         res = make_error(ParsingError::Type::BadSyntax, "invalid term definition");
                         return res;
                     }
+                    // with @type, steps 22 and 23 do not read @language and @direction, so simdjson does not check their json
+                    if (has_type && (esc == keyword_language || esc == keyword_direction)) {
+                        simdjson::ondemand::value entry_value;
+                        auto ec = e.value().get(entry_value);
+                        if (ec == simdjson::SUCCESS) {
+                            ec = validate_json(entry_value);
+                        }
+                        res = json_validation_result_to_error(ec, ParsingError::Type::BadSyntax, "invalid term definition (broken json):");
+                        if (res.has_value()) {
+                            return res;
+                        }
+                    }
                 }
             }
         }
@@ -1195,12 +1256,60 @@ namespace rdf4cpp::parser::json_ld {
         return simdjson::SUCCESS;
     }
 
+    simdjson::error_code ContextParser::validate_json(simdjson::ondemand::array &arr) {
+        for (auto element : arr) {
+            simdjson::ondemand::value v;
+            if (auto const ec = element.get(v); ec != simdjson::SUCCESS) {
+                return ec;
+            }
+            if (auto const ec = validate_json(v); ec != simdjson::SUCCESS) {
+                return ec;
+            }
+        }
+        return simdjson::SUCCESS;
+    }
+
+    bool ContextParser::is_json_number(std::string_view token) {
+        while (!token.empty() && (token.back() == ' ' || token.back() == '\t' || token.back() == '\n' || token.back() == '\r')) {
+            token.remove_suffix(1);
+        }
+        size_t i = 0;
+        auto const digits = [&]() {
+            size_t const start = i;
+            while (i < token.size() && token[i] >= '0' && token[i] <= '9') {
+                ++i;
+            }
+            return i > start;
+        };
+        if (i < token.size() && token[i] == '-') {
+            ++i;
+        }
+        if (i < token.size() && token[i] == '0') {
+            ++i;
+        } else if (!digits()) {
+            return false;
+        }
+        if (i < token.size() && token[i] == '.') {
+            ++i;
+            if (!digits()) {
+                return false;
+            }
+        }
+        if (i < token.size() && (token[i] == 'e' || token[i] == 'E')) {
+            ++i;
+            if (i < token.size() && (token[i] == '+' || token[i] == '-')) {
+                ++i;
+            }
+            if (!digits()) {
+                return false;
+            }
+        }
+        return i == token.size();
+    }
+
     simdjson::error_code ContextParser::validate_json(simdjson::ondemand::value value) {
         // the recursion needs one stack frame per nesting level, so the depth is limited
         if (!stack_limiter.check()) {
-            return simdjson::DEPTH_ERROR;
-        }
-        if (static_cast<size_t>(value.current_depth()) >= simdjson::DEFAULT_MAX_DEPTH) {
             return simdjson::DEPTH_ERROR;
         }
         simdjson::ondemand::json_type type;
@@ -1220,16 +1329,7 @@ namespace rdf4cpp::parser::json_ld {
                 if (auto const ec = value.get_array().get(arr); ec != simdjson::SUCCESS) {
                     return ec;
                 }
-                for (auto element : arr) {
-                    simdjson::ondemand::value v;
-                    if (auto const ec = element.get(v); ec != simdjson::SUCCESS) {
-                        return ec;
-                    }
-                    if (auto const ec = validate_json(v); ec != simdjson::SUCCESS) {
-                        return ec;
-                    }
-                }
-                return simdjson::SUCCESS;
+                return validate_json(arr);
             }
             case simdjson::ondemand::json_type::string: {
                 std::string_view str;
@@ -1244,8 +1344,8 @@ namespace rdf4cpp::parser::json_ld {
                 return value.get_bool().get(b);
             }
             case simdjson::ondemand::json_type::number:
-                // numbers are not parsed, simdjson fails on an integer above 64 bits
-                return simdjson::SUCCESS;
+                // simdjson fails on an integer above 64 bits, so this checks only the grammar of the number
+                return is_json_number(value.raw_json_token()) ? simdjson::SUCCESS : simdjson::NUMBER_ERROR;
             default:
                 // json_type::unknown: no json value starts with this character
                 return simdjson::TAPE_ERROR;
@@ -1258,6 +1358,9 @@ namespace rdf4cpp::parser::json_ld {
         };
         simdjson::ondemand::parser parser{};
         simdjson::ondemand::document doc;
+        if (parser.allocate(json.size() * BufferSizeMult) != simdjson::SUCCESS) {
+            return make_error(ParsingError::Type::BadSyntax, "failed to allocate parser");
+        }
         if (parser.iterate(json).get(doc) != simdjson::SUCCESS) {
             return load_failed("loading remote context failed");
         }
@@ -1273,13 +1376,8 @@ namespace rdf4cpp::parser::json_ld {
         }
         // the on-demand parser checks most of the json only when it reads it, and then throws
         // `simdjson_error`, which ends the whole document. So the whole document is checked here once.
-        auto const ec = validate_json(doc_obj);
-        if (ec == simdjson::DEPTH_ERROR) {
-            // only our stack limiter returns DEPTH_ERROR
-            return make_error(ParsingError::Type::LimitExceeded, "stack limit");
-        }
-        if (ec != simdjson::SUCCESS) {
-            return load_failed(std::format("loading remote context failed {}", simdjson::error_message(ec)));
+        if (auto const ec = validate_json(doc_obj); ec != simdjson::SUCCESS) {
+            return json_validation_result_to_error(ec, ParsingError::Type::RemoteContext, "loading remote context failed");
         }
         if (!doc.at_end()) {
             return load_failed("loading remote context failed");
@@ -1289,6 +1387,9 @@ namespace rdf4cpp::parser::json_ld {
 
     std::expected<Context, ContextParser::error_type> ContextParser::parse_local_context(simdjson::padded_string_view json, params::ParseContextParams p) {
         simdjson::ondemand::parser parser{};
+        if (parser.allocate(json.size() * BufferSizeMult) != simdjson::SUCCESS) {
+           return std::unexpected{make_error(ParsingError::Type::BadSyntax, "failed to allocate parser")};
+        }
         simdjson::ondemand::document doc;
         if (parser.iterate(json).get(doc) != simdjson::SUCCESS) {
             return std::unexpected{make_error(ParsingError::Type::RemoteContext, "loading remote context failed")};
