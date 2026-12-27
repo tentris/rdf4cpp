@@ -43,7 +43,7 @@ class Recipe(ConanFile):
                              "test", "thread", "timer", "type_erasure", "url", "wave")
         self.requires("boost/1.91.0", transitive_headers=True,  # >= 1.91 because <=1.90 has a bug in charconv for __int128
                       options={f"without_{lib}": True for lib in boost_unused_libs})
-        self.requires("pcre2/10.49", options={"support_jit": True,
+        self.requires("pcre2/10.50", options={"support_jit": True,
                                               "build_pcre2_16": False,
                                               "build_pcre2_32": False,
                                               "build_pcre2grep": False,
